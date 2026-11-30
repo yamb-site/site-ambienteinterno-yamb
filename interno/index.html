@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel YAMB · prévia</title>
 <link rel="icon" href="/favicon.ico">
-<link rel="stylesheet" href="/interno/base.css?v=5e8779da">
+<link rel="stylesheet" href="/interno/base.css?v=80bb87f1">
 <style>
 @font-face{font-family:"Monument Extended";src:url("/assets/fonts/MonumentExtended-Ultrabold.otf") format("opentype");font-weight:800;font-display:swap}
 @font-face{font-family:"Sora";src:url("/assets/fonts/Sora-Light.ttf") format("truetype");font-weight:300;font-display:swap}
@@ -665,7 +665,7 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
 .plav{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(243,172,47,.14);color:var(--gold-300);font-size:12px;font-weight:700;flex:none}
 @media (max-width:1100px){.plkpi{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
-<link rel="stylesheet" href="/interno/app.css?v=5e8779da">
+<link rel="stylesheet" href="/interno/app.css?v=80bb87f1">
 </head>
 <body>
 <div class="fundo"><span class="luz1"></span><span class="luz2"></span><span class="grade"></span><img class="tex" src="/assets/bg-dark-texture-min.png" alt=""></div>
@@ -1084,8 +1084,8 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
 </div>
 <div class="aviso" id="aviso">Carregando o ambiente interno…</div>
 
-<script src="/interno/base.js?v=5e8779da"></script>
-<script src="/interno/grava.js?v=5e8779da"></script>
+<script src="/interno/base.js?v=80bb87f1"></script>
+<script src="/interno/grava.js?v=80bb87f1"></script>
 <script>
 (() => {
   const SHEET = 'https://script.google.com/macros/s/AKfycbyPxkrBAfkxtYeqvce4heiS6zqFl6J702Ab_qR2k3EdYooglJ9ZInXmlY4Md2K4JJXi/exec';
@@ -1905,6 +1905,7 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
     $('cCapaD').innerHTML = PAINEIS.design.map((k) => '<option value="' + k + '">' + NOMES[k] + '</option>').join('');
     montado = true; atualiza();
   }
+  let areaCad = null; // área (arte/vídeo) da última vez: trocar de área volta ao padrão
   function atualiza() {
     if (!banco || !montado) return;
     const r = produtorDe(f.tipo);
@@ -1912,7 +1913,8 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
     const prodAtual = $('cProd').value;
     $('cProdRot').textContent = r === 'video' ? 'Quem vai editar' : 'Quem vai fazer o design';
     $('cProd').innerHTML = PAINEIS[r].map((k) => '<option value="' + k + '">' + NOMES[k] + '</option>').join('');
-    if (PAINEIS[r].includes(prodAtual)) $('cProd').value = prodAtual;
+    if (PAINEIS[r].includes(prodAtual) && r === areaCad) $('cProd').value = prodAtual; // mesma área: mantém a escolha; área nova: padrão (artes: Marcus · vídeo e Reels: Camille)
+    areaCad = r;
     $('cCapaBox').hidden = f.tipo !== 'Reels';
     $('cCapaQuem').hidden = !$('cCapa').checked;
     const ds = dataBR(), k = idx(ds);
@@ -1988,8 +1990,8 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
   addEventListener('hashchange', vai); vai();
 })();
 </script>
-<script src="/interno/extras.js?v=5e8779da"></script>
-<script src="/interno/app.js?v=5e8779da"></script>
+<script src="/interno/extras.js?v=80bb87f1"></script>
+<script src="/interno/app.js?v=80bb87f1"></script>
 <script>/* Notificações do ambiente interno no celular e no computador.
    Sem configuração: avisa enquanto o ambiente estiver aberto (mesmo em outra aba ou minimizado).
    Com ONESIGNAL_APP_ID preenchido (+ chaves no Apps Script): avisa também com o ambiente fechado. */

@@ -196,7 +196,8 @@
   function setTipo(id, tipo, quem) {
     return mudar((d) => {
       const i = d.items.find((x) => x.id === id); if (!i || i.tipo === tipo) return;
-      const antes = i.tipo; i.tipo = tipo; i.produtor = produtorPara(tipo, i.produtor);
+      const antes = i.tipo; i.tipo = tipo; if (produtorDe(antes) !== produtorDe(tipo)) i.produtor = PAD[produtorDe(tipo)]; // vídeo e Reels: Camille · artes: Marcus
+      if (tipo === 'Reels' && !i.capa) i.capa = { precisa: true, pronta: false, designer: PAD.design };
       d.notifs = [{ id: idNotif(), to: ['geral'], kind: 'Formato alterado', by: quem, text: i.cliente + ' — ' + i.titulo + ': ' + antes + ' → ' + tipo + ' · por ' + (NOMES[quem] || quem), ts: tsCurto() }, ...(d.notifs || [])].slice(0, 30);
     });
   }

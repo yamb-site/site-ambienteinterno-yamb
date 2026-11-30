@@ -1352,7 +1352,7 @@ function json(dados, status, headers) {
 // dos próximos ARTES_DIAS dias que ainda não estão lá. Só acrescenta: nunca altera nem apaga demanda.
 // Cards reconhecidos pelo título "DD/MM DIA - …" (ex.: "25/11 QUA - Doador de sangue").
 const ARTES_DIAS = 7;
-const ARTES_RESPONSAVEL = { padrao: "marcus", "CAJU GASTRO": "gabriel" }; // chave sem acento
+const ARTES_RESPONSAVEL = { padrao: "marcus" }; // artes entram sempre com o Marcus (vídeo e Reels: Camille)
 const ARTES_LISTAS_FORA = /publicad|reuni|ideia|idéia|finaliz|n[aã]o gravad|arquiv|refer[eê]ncia|modelo/i;
 const ARTES_QUADROS_FORA = /^(EQUIPE|GEST[AÃ]O)/i;
 const ARTES_ALIAS = { "DOM SORVERTES E ACAI": "DOM SORVETES E ACAI", "EU GOSTO SEXSHOP": "EU GOSTO SEX SHOP" };
