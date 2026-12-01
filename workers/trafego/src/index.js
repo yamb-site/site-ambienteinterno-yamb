@@ -1,3 +1,4 @@
+import { vigiar, statusVigia } from "./vigia.js";
 import { buildPushHTTPRequest } from "@pushforge/builder";
 
 // YAMB — serviço intermediário do Painel de Tráfego (Cloudflare Worker).
@@ -76,6 +77,7 @@ export default {
 
     const url = new URL(request.url);
     if (!env.YAMB_TRAFEGO) return json({ erro: "Armazenamento (KV) não configurado no Worker." }, 500, cors);
+    if (url.pathname === "/vigia") return json(await statusVigia(env), 200, cors); // saúde do sistema (sem dados de cliente)
     if (url.pathname.startsWith("/avisos/")) {
       const corpo = request.method === "POST" ? await request.json().catch(() => ({})) : {};
       if (!tokenAvisosOk(env, corpo.token || url.searchParams.get("token"))) return json({ erro: "Não autorizado." }, 401, cors);
@@ -154,9 +156,12 @@ export default {
 
   // Checagem automática (cron a cada 15 minutos, ver wrangler.toml).
   async scheduled(evento, env, ctx) {
-    if (evento.cron === "2-59/10 * * * *") { // artes do Trello → interno, a cada 10 minutos (6h–22h)
+    if (evento.cron === "2-59/10 * * * *") { // vigia (24h) e depois artes do Trello → interno (6h–22h), a cada 10 minutos
       const h = new Date(Date.now() - 3 * 3600e3).getUTCHours();
-      if (h >= 6 && h <= 22) ctx.waitUntil(sincronizarArtes(env).catch((e) => env.YAMB_TRAFEGO.put("artes:ultima", JSON.stringify({ em: new Date().toISOString(), erro: e.message }))));
+      ctx.waitUntil((async () => {
+        await vigiar(env, { statusToken }).catch((e) => console.log("vigia falhou:", e.message));
+        if (h >= 6 && h <= 22) await sincronizarArtes(env).catch((e) => env.YAMB_TRAFEGO.put("artes:ultima", JSON.stringify({ em: new Date().toISOString(), erro: e.message })));
+      })());
       return;
     }
     ctx.waitUntil(checagemAgendada(env, ctx).catch((e) => console.log("checagem falhou:", e.message)));

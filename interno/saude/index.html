@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1a120b">
+<title>Saúde do sistema · YAMB</title>
+<style>
+@font-face{font-family:"Monument Extended";src:url("/assets/fonts/MonumentExtended-Ultrabold.otf") format("opentype");font-weight:800;font-display:swap}
+@font-face{font-family:"Sora";src:url("/assets/fonts/Sora-Light.ttf") format("truetype");font-weight:300;font-display:swap}
+@font-face{font-family:"Sora";src:url("/assets/fonts/Sora-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
+:root{--gold-300:#F5C86F;--gold-400:#F3AC2F;--bone:#F7E4CE;--ink-300:#9A9A9A;--ok:#9ED6B0;--bad:#F0A594;--disp:"Monument Extended","Arial Black",sans-serif}
+*{box-sizing:border-box}
+</style>
+<style>
+body{margin:0;background:#1a120b;color:var(--bone);font-family:Sora,system-ui,sans-serif;font-weight:300;min-height:100vh}
+main{display:block;max-width:720px;margin:0 auto;padding:28px 16px 48px}
+h1{font-family:var(--disp);font-size:22px;letter-spacing:.02em;margin:0 0 4px;color:var(--gold-300)}
+.sub{color:var(--ink-300);font-size:13px;margin:0 0 22px}
+.geral{display:flex;gap:12px;align-items:center;padding:16px 18px;border-radius:16px;border:1px solid #3a2a18;background:#22180f;margin-bottom:18px}
+.bola{width:14px;height:14px;border-radius:50%;flex:none;background:var(--ink-300)}
+.ok .bola,.bola.ok{background:var(--ok)} .ruim .bola,.bola.ruim{background:var(--bad)}
+.geral b{font-weight:600;font-size:16px}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--gold-400);font-weight:600;margin:22px 0 8px}
+ul{list-style:none;margin:0;padding:0;border:1px solid #3a2a18;border-radius:14px;overflow:hidden}
+li{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-top:1px solid #2c2014;font-size:14px;line-height:1.45}
+li:first-child{border-top:0}
+li .bola{margin-top:4px}
+li small{display:block;color:var(--ink-300);font-size:12px}
+.prob li{color:var(--bad)}
+a{color:var(--gold-300)}
+button{font:inherit;font-weight:600;background:var(--gold-400);color:#1a120b;border:0;border-radius:999px;padding:10px 18px;cursor:pointer;margin-top:20px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Saúde do sistema</h1>
+  <p class="sub">O YA · Vigia confere tudo a cada 10 minutos, 24h por dia, e conserta a planilha sozinho quando precisa.</p>
+  <div id="geral" class="geral"><span class="bola"></span><div><b>Carregando…</b></div></div>
+  <div id="conteudo"></div>
+  <button onclick="carrega()">Atualizar</button>
+  <p class="sub" style="margin-top:18px"><a href="/interno/">← Voltar ao interno</a></p>
+</main>
+<script>
+const API = 'https://yamb-trafego.diretoria-c5d.workers.dev/vigia';
+const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const quando = (iso) => { if (!iso) return '—'; const d = new Date(iso), min = Math.round((Date.now() - d) / 60000); return min < 1 ? 'agora' : min < 60 ? 'há ' + min + ' min' : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); };
+const linha = (ok, titulo, det) => `<li><span class="bola ${ok ? 'ok' : 'ruim'}"></span><div>${esc(titulo)}${det ? `<small>${esc(det)}</small>` : ''}</div></li>`;
+async function carrega() {
+  const g = document.getElementById('geral'), c = document.getElementById('conteudo');
+  try {
+    const s = await (await fetch(API + '?t=' + Date.now(), { cache: 'no-store' })).json();
+    const velho = s.em && Date.now() - new Date(s.em) > 30 * 60000;
+    const ok = s.ok && !velho;
+    g.className = 'geral ' + (ok ? 'ok' : 'ruim');
+    g.innerHTML = `<span class="bola"></span><div><b>${ok ? 'Tudo funcionando' : velho ? 'O vigia não roda há mais de 30 min' : 'Atenção: ' + s.problemas.length + ' problema(s)'}</b><small style="display:block;color:var(--ink-300);font-size:12px">Última conferência: ${quando(s.em)}</small></div>`;
+    const p = s.planilha || {};
+    let h = '';
+    if (s.problemas && s.problemas.length) h += '<h2>Problemas agora</h2><ul class="prob">' + s.problemas.map((t) => linha(false, t)).join('') + '</ul>';
+    h += '<h2>O que está sendo vigiado</h2><ul>';
+    h += linha(p.ok, 'Planilha do interno', p.ok ? `${p.ativas} demandas ativas · ${p.clientes} clientes · ${Math.round(p.tamanho / 5200)}% do limite de tamanho · ${s.copias || 0} cópias de segurança` : p.erro);
+    (s.paginas || []).forEach((x) => { h += linha(x.ok, x.nome, x.det); });
+    if (s.robo) h += linha(s.robo.ok, 'Robô do Trello → interno', s.robo.erro || ('última rodada ' + quando(s.robo.ultimaRodada)));
+    if (s.meta && s.meta.venceEm !== undefined) h += linha(s.meta.ok, 'Conexão com o Meta (tráfego)', s.meta.venceEm && s.meta.venceEm !== 'sem vencimento' ? 'vence em ' + new Date(s.meta.venceEm).toLocaleDateString('pt-BR') : 'sem vencimento');
+    h += '</ul>';
+    if (s.historico && s.historico.length) h += '<h2>O que o vigia já consertou</h2><ul>' + s.historico.slice(0, 15).map((x) => linha(true, x.a, quando(x.em))).join('') + '</ul>';
+    c.innerHTML = h;
+  } catch (e) {
+    g.className = 'geral ruim';
+    g.innerHTML = '<span class="bola"></span><div><b>Não consegui falar com o vigia</b></div>';
+  }
+}
+carrega(); setInterval(carrega, 60000);
+</script>
+</body>
+</html>
