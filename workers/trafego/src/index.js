@@ -1418,7 +1418,12 @@ async function sincronizarArtesAgora(env, { gravar = true, dias = ARTES_DIAS } =
     const r = await fetch(env.SHEET_URL + "?t=" + Date.now(), { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 YAMB-artes" } });
     if (!r.ok) throw new Error("Ambiente interno respondeu " + r.status);
     const texto = await r.text();
-    return { texto, banco: (JSON.parse(texto).data) || {} };
+    const j = JSON.parse(texto);
+    // trava: leitura com erro ou banco "encolhido" nunca vira gravação (em 01/12 uma leitura quebrada apagou a planilha)
+    if (!j || j.ok === false || !j.data || !Array.isArray(j.data.items) || !Array.isArray(j.data.planos)) throw new Error("Leitura do ambiente interno veio com erro: " + String((j && j.erro) || "sem dados").slice(0, 200));
+    const minimo = Number((await env.YAMB_TRAFEGO.get("artes:minItens")) || 0);
+    if (j.data.items.length < Math.max(50, minimo * 0.8)) throw new Error("Ambiente interno com " + j.data.items.length + " demandas (esperado perto de " + minimo + "): nada gravado.");
+    return { texto, banco: j.data };
   };
   let { texto, banco } = await lerBanco();
   const clientes = new Map();
@@ -1443,6 +1448,7 @@ async function sincronizarArtesAgora(env, { gravar = true, dias = ARTES_DIAS } =
   };
   let novos = filtra(banco);
   const relatorio = { em: new Date().toISOString(), janela: dias, cardsNaJanela: cards.length, novos: novos.map((n) => ({ cliente: n.clienteInterno, data: n.data, titulo: n.titulo })), semCliente: [...semCliente], clientesNovos: [...clientesNovos], gravado: false };
+  if (gravar) await env.YAMB_TRAFEGO.put("artes:minItens", String((banco.items || []).length));
   if (!gravar || !novos.length) { if (gravar) await env.YAMB_TRAFEGO.put("artes:ultima", JSON.stringify(relatorio)); return relatorio; }
   // 3) lê de novo logo antes de gravar (alguém pode ter salvo no meio) e só acrescenta
   ({ texto, banco } = await lerBanco());
@@ -1457,12 +1463,15 @@ async function sincronizarArtesAgora(env, { gravar = true, dias = ARTES_DIAS } =
       produtor: ARTES_RESPONSAVEL[n.cliente] || ARTES_RESPONSAVEL.padrao, hora: "12h", status: "Pendente", social: "brisa", cadastradoPor: "gabriel",
       checklist: [], aprovacao: null, nota: "", historico: { Pendente: { em: dm + " · " + hm, por: "gabriel", ts } }, _u: ts };
   });
-  const r = await fetch(env.SHEET_URL, { method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8", "User-Agent": "Mozilla/5.0 YAMB-artes" },
-    body: JSON.stringify({ data: { ...banco, items: [...(banco.items || []), ...itens],
+  const corpo = JSON.stringify({ data: { ...banco, items: [...(banco.items || []), ...itens],
       planos: [...(banco.planos || []), ...[...clientesNovos].map((c) => ({ cliente: c, status: "Sem planejamento", periodo: "", responsavel: "", trello: "" }))],
-      notifs: clientesNovos.size ? [...[...clientesNovos].map((c, k) => ({ id: "n" + (agora + 900 + k), to: ["geral"], kind: "Novo cliente", by: "gabriel", text: c + " entrou no ambiente interno (quadro novo no Trello)", ts: dm + " " + hm })), ...(banco.notifs || [])].slice(0, 30) : banco.notifs } }) });
+      notifs: clientesNovos.size ? [...[...clientesNovos].map((c, k) => ({ id: "n" + (agora + 900 + k), to: ["geral"], kind: "Novo cliente", by: "gabriel", text: c + " entrou no ambiente interno (quadro novo no Trello)", ts: dm + " " + hm })), ...(banco.notifs || [])].slice(0, 30) : banco.notifs } });
+  // a planilha corta acima de ~520 mil caracteres: perto disso o robô não grava (o app enxuga o histórico ao salvar)
+  if (corpo.length > 495000) throw new Error("Planilha perto do limite de tamanho (" + corpo.length + " caracteres): nada gravado.");
+  const r = await fetch(env.SHEET_URL, { method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8", "User-Agent": "Mozilla/5.0 YAMB-artes" }, body: corpo });
   const resp = await r.json().catch(() => null);
   if (!resp || !resp.ok) throw new Error("O ambiente interno não confirmou a gravação.");
+  await env.YAMB_TRAFEGO.put("artes:minItens", String((banco.items || []).length + itens.length));
   for (const n of novos) jaRobo.add(n.shortLink);
   await env.YAMB_TRAFEGO.put("artes:criados", JSON.stringify([...jaRobo].slice(-3000)));
   const final = { ...relatorio, novos: itens.map((i) => ({ cliente: i.cliente, data: i.data, titulo: i.titulo })), clientesNovos: [...clientesNovos], gravado: true };

@@ -60,11 +60,28 @@
 
   async function ler() {
     const j = await lerRemoto();
-    const d = j && j.data;
+    const d = j && j.ok !== false && j.data && Array.isArray(j.data.items) ? j.data : null;
+    if (!d) { muda('erro'); if (cru) return copia(cru); throw new Error((j && j.erro) || 'leitura da planilha falhou'); } // leitura quebrada nunca vira "planilha vazia"
+    if (estado === 'erro' && !sujo && !gravando) muda('ok');
     if (d && Array.isArray(d.planos) && d.planos.length) clientes = d.planos.map((p) => normCliente(p.cliente)).filter((c, k, a) => a.indexOf(c) === k);
     if (!gravando && !sujo) { cru = normDb(d); rev = j.rev || rev; }
     else if (d) cru = merge(cru, d); // há mudança local ainda não gravada: junta sem perder nada
     return copia(cru);
+  }
+
+  // A planilha corta o que passa de ~520 mil caracteres (em 01/12 isso apagou tudo). Perto do limite, o histórico das
+  // demandas já finalizadas há mais de 10 dias fica só com quem aprovou/postou e quando; acima do LIMITE nada é gravado.
+  const LIMITE = 490000, ENXUGAR = 440000;
+  function enxuga(db) {
+    if (!db || !Array.isArray(db.items) || JSON.stringify(db).length < ENXUGAR) return;
+    const corte = Date.now() - 10 * 864e5, now = Date.now(), fim = ['Aprovado', 'Postado', 'Não postado'];
+    const dia = (s) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ''); return m ? new Date(+m[3], m[2] - 1, +m[1]).getTime() : Infinity; };
+    db.items.forEach((i) => {
+      const finalizada = i.excluido || ((i.status === 'Postado' || i.status === 'Não postado') && dia(i.data) < corte);
+      if (!finalizada || !i.historico) return;
+      const h = {}; (i.excluido ? [] : fim).forEach((k) => { const e = i.historico[k]; if (e) h[k] = { por: e.por, ts: e.ts }; });
+      if (JSON.stringify(h) !== JSON.stringify(i.historico)) { i.historico = h; i._u = now; }
+    });
   }
 
   async function gravar() {
@@ -72,11 +89,14 @@
     gravando = true; sujo = false; muda('salvando');
     try {
       const j = await lerRemoto();
+      if (!j || j.ok === false || !j.data || !Array.isArray(j.data.items)) throw new Error('leitura da planilha falhou: nada gravado');
       const junto = merge(cru, j && j.data);
       // trava de segurança: nunca gravar algo menor que o que já está na planilha (a junção só soma)
       const rem = (j && j.data) || {};
       if (!junto || !Array.isArray(junto.items) || junto.items.length < (rem.items || []).length || (junto.planos || []).length < (rem.planos || []).length || (junto.storiesFeitos || []).length < (rem.storiesFeitos || []).length)
         throw new Error('gravação barrada pela trava de segurança');
+      enxuga(junto);
+      if (JSON.stringify(junto).length > LIMITE) throw new Error('planilha cheia: nada gravado');
       cru = junto;
       const r = await fetch(URL_DADOS, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ data: junto }) });
       const o = await r.json();
