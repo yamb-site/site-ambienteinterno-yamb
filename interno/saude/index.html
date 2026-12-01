@@ -40,7 +40,7 @@ button{font:inherit;font-weight:600;background:var(--gold-400);color:#1a120b;bor
   <div id="geral" class="geral"><span class="bola"></span><div><b>Carregando…</b></div></div>
   <div id="conteudo"></div>
   <button onclick="carrega()">Atualizar</button>
-  <p class="sub" style="margin-top:18px"><a href="/interno/">← Voltar ao interno</a></p>
+  <p class="sub" style="margin-top:18px"><a href="/interno/" onclick="if(history.length>1){history.back();return false}">← Voltar ao interno</a></p>
 </main>
 <script>
 const API = 'https://yamb-trafego.diretoria-c5d.workers.dev/vigia';

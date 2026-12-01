@@ -335,7 +335,18 @@
     Object.entries(AREA_TELA).forEach(([t, ar]) => { const a = document.querySelector('.trilho [data-tela="' + t + '"]'); if (a) a.hidden = !(tudo || ar.some((x) => pn.includes(x))); });
     const atual = (location.hash || '').slice(1), a = document.querySelector('.trilho [data-tela="' + atual + '"]');
     if (a && a.hidden) location.hash = '#painel';
+    const sd = document.getElementById('irSaude'); if (sd) { sd.hidden = !tudo; if (tudo) saudeAlerta(); }
   }
+  // pontinho vermelho no ícone "Saúde do sistema" quando o YA · Vigia acusa problema (confere a cada 5 min)
+  let saudeEm = 0;
+  function saudeAlerta() {
+    if (Date.now() - saudeEm < 5 * 60000) return; saudeEm = Date.now();
+    fetch('https://yamb-trafego.diretoria-c5d.workers.dev/vigia?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.json()).then((s) => {
+      const ruim = !s.ok || (s.em && Date.now() - new Date(s.em) > 30 * 60000), i = document.querySelector('#irSaude .alerta-saude'), d = document.querySelector('#irSaude .dica');
+      if (i) i.hidden = !ruim; if (d) d.textContent = ruim ? 'Saúde do sistema · atenção' : 'Saúde do sistema';
+    }).catch(() => {});
+  }
+  setInterval(() => { const sd = document.getElementById('irSaude'); if (sd && !sd.hidden) saudeAlerta(); }, 5 * 60000 + 1000);
   menuPorPessoa();
   addEventListener('hashchange', menuPorPessoa);
   $('euSel').addEventListener('change', menuPorPessoa);
