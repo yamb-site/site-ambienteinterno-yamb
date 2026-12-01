@@ -1419,17 +1419,20 @@ async function sincronizarArtes(env, { gravar = true, dias = ARTES_DIAS } = {}) 
     for (const i of itens || []) { const s = shortLink(i.trello); if (s) links.add(s); chaves.add(semAcento(i.cliente) + "|" + i.data + "|" + semAcento(i.titulo)); }
     return (c) => links.has(c.shortLink) || jaRobo.has(c.shortLink) || chaves.has(c.cliente + "|" + c.data + "|" + semAcento(c.titulo));
   };
+  const clientesNovos = new Set();
   const filtra = (b) => {
+    clientesNovos.clear();
     const ja = existe(b.items), novos = [];
     for (const c of cards) {
-      const cli = clientes.get(c.cliente);
+      let cli = clientes.get(c.cliente);
+      if (!cli && c.cliente && c.cliente.length >= 3) { cli = c.cliente; clientesNovos.add(cli); } // quadro novo no Trello = cliente novo no interno
       if (!cli) { semCliente.add(c.quadro); continue; }
       if (!ja(c)) novos.push({ ...c, clienteInterno: cli });
     }
     return novos;
   };
   let novos = filtra(banco);
-  const relatorio = { em: new Date().toISOString(), janela: dias, cardsNaJanela: cards.length, novos: novos.map((n) => ({ cliente: n.clienteInterno, data: n.data, titulo: n.titulo })), semCliente: [...semCliente], gravado: false };
+  const relatorio = { em: new Date().toISOString(), janela: dias, cardsNaJanela: cards.length, novos: novos.map((n) => ({ cliente: n.clienteInterno, data: n.data, titulo: n.titulo })), semCliente: [...semCliente], clientesNovos: [...clientesNovos], gravado: false };
   if (!gravar || !novos.length) { if (gravar) await env.YAMB_TRAFEGO.put("artes:ultima", JSON.stringify(relatorio)); return relatorio; }
   // 3) lê de novo logo antes de gravar (alguém pode ter salvo no meio) e só acrescenta
   ({ texto, banco } = await lerBanco());
@@ -1445,12 +1448,14 @@ async function sincronizarArtes(env, { gravar = true, dias = ARTES_DIAS } = {}) 
       checklist: [], aprovacao: null, nota: "", historico: { Pendente: { em: dm + " · " + hm, por: "gabriel", ts } }, _u: ts };
   });
   const r = await fetch(env.SHEET_URL, { method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8", "User-Agent": "Mozilla/5.0 YAMB-artes" },
-    body: JSON.stringify({ data: { ...banco, items: [...(banco.items || []), ...itens] } }) });
+    body: JSON.stringify({ data: { ...banco, items: [...(banco.items || []), ...itens],
+      planos: [...(banco.planos || []), ...[...clientesNovos].map((c) => ({ cliente: c, status: "Sem planejamento", periodo: "", responsavel: "", trello: "" }))],
+      notifs: clientesNovos.size ? [...[...clientesNovos].map((c, k) => ({ id: "n" + (agora + 900 + k), to: ["geral"], kind: "Novo cliente", by: "gabriel", text: c + " entrou no ambiente interno (quadro novo no Trello)", ts: dm + " " + hm })), ...(banco.notifs || [])].slice(0, 30) : banco.notifs } }) });
   const resp = await r.json().catch(() => null);
   if (!resp || !resp.ok) throw new Error("O ambiente interno não confirmou a gravação.");
   for (const n of novos) jaRobo.add(n.shortLink);
   await env.YAMB_TRAFEGO.put("artes:criados", JSON.stringify([...jaRobo].slice(-3000)));
-  const final = { ...relatorio, novos: itens.map((i) => ({ cliente: i.cliente, data: i.data, titulo: i.titulo })), gravado: true };
+  const final = { ...relatorio, novos: itens.map((i) => ({ cliente: i.cliente, data: i.data, titulo: i.titulo })), clientesNovos: [...clientesNovos], gravado: true };
   await env.YAMB_TRAFEGO.put("artes:ultima", JSON.stringify(final));
   return final;
 }
