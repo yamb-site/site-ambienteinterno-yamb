@@ -154,7 +154,7 @@ export default {
 
   // Checagem automática (cron a cada 15 minutos, ver wrangler.toml).
   async scheduled(evento, env, ctx) {
-    if (evento.cron === "7 * * * *") { // artes do Trello → interno, de hora em hora (6h–22h)
+    if (evento.cron === "2-59/10 * * * *") { // artes do Trello → interno, a cada 10 minutos (6h–22h)
       const h = new Date(Date.now() - 3 * 3600e3).getUTCHours();
       if (h >= 6 && h <= 22) ctx.waitUntil(sincronizarArtes(env).catch((e) => env.YAMB_TRAFEGO.put("artes:ultima", JSON.stringify({ em: new Date().toISOString(), erro: e.message }))));
       return;
