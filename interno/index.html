@@ -1946,6 +1946,10 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
   ['cCli', 'cData', 'cTit', 'cProd', 'cCapa', 'cCapaD', 'cTrello'].forEach((id) => { $(id).addEventListener('input', atualiza); $(id).addEventListener('change', atualiza); });
   $('cEnviar').onclick = async () => {
     const p = $('cProd').value, ds = dataBR(), cli = $('cCli').value, quem = ($('euSel') || {}).value;
+    // não duplicar: mesmo card do Trello, ou mesmo cliente + data + conteúdo
+    const sl = (u) => (String(u || '').match(/trello\.com\/c\/([A-Za-z0-9]+)/) || [])[1], slN = sl($('cTrello').value.trim()), tN = $('cTit').value.trim().toUpperCase();
+    const igual = (banco.items || []).find((i) => !i.excluido && ((slN && sl(i.trello) === slN) || (i.cliente === cli && i.data === ds && String(i.titulo || '').trim().toUpperCase() === tN)));
+    if (igual && !confirm('Já existe esta demanda no interno:\n\n' + titulo(igual.cliente) + ' · ' + igual.data + ' · ' + (igual.titulo || '') + ' (' + igual.status + ')\n\nCadastrar outra mesmo assim?')) { if (window.abreItem) window.abreItem(igual.id); return; }
     const bt = $('cEnviar'); bt.disabled = true; const txt = bt.textContent; bt.textContent = 'Cadastrando…';
     try {
       const ok = await window.Grava.cadastrar({ cliente: cli, tipo: f.tipo, data: ds, titulo: $('cTit').value.trim(), trello: $('cTrello').value.trim(), produtor: p, precisaCapa: $('cCapa').checked, capaDesigner: $('cCapaD').value }, quem);

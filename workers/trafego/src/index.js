@@ -1383,7 +1383,17 @@ function dataDoCard(nome, hojeBr, dias) {
   return null;
 }
 
-async function sincronizarArtes(env, { gravar = true, dias = ARTES_DIAS } = {}) {
+async function sincronizarArtes(env, opcoes = {}) {
+  // trava: duas rodadas ao mesmo tempo poderiam cadastrar a mesma arte duas vezes
+  if (opcoes.gravar !== false) {
+    const t = await env.YAMB_TRAFEGO.get("artes:rodando");
+    if (t && Date.now() - Number(t) < 180e3) return { em: new Date().toISOString(), pulado: "outra rodada em andamento" };
+    await env.YAMB_TRAFEGO.put("artes:rodando", String(Date.now()), { expirationTtl: 300 });
+    try { return await sincronizarArtesAgora(env, opcoes); } finally { await env.YAMB_TRAFEGO.delete("artes:rodando"); }
+  }
+  return sincronizarArtesAgora(env, opcoes);
+}
+async function sincronizarArtesAgora(env, { gravar = true, dias = ARTES_DIAS } = {}) {
   if (!env.TRELLO_KEY || !env.TRELLO_TOKEN) throw new Error("Chave do Trello não configurada no Worker.");
   const br = new Date(Date.now() - 3 * 3600e3);
   // 1) cards do Trello na janela — uma busca por dia (o plano grátis da Cloudflare permite ~50 chamadas por rodada).
