@@ -1,0 +1,33 @@
+name = "yamb-quadros"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+# quadros.yamb.com.br = Quadros YAMB (kanban próprio para demandas de clientes e tarefas internas)
+routes = [{ pattern = "quadros.yamb.com.br", custom_domain = true }]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[vars]
+# Planilha do interno: SÓ LEITURA (lista de clientes e demandas para ligar aos cards)
+SHEET_URL = "https://script.google.com/macros/s/AKfycbyPxkrBAfkxtYeqvce4heiS6zqFl6J702Ab_qR2k3EdYooglJ9ZInXmlY4Md2K4JJXi/exec"
+
+# Textos: quadros, colunas, cards, comentários, histórico, avisos
+[[d1_databases]]
+binding = "DB"
+database_name = "yamb-quadros"
+database_id = "14695f42-7143-4625-8483-0238ead04edb"
+migrations_dir = "migrations"
+
+# Imagens e anexos (chave "a:<id>"). Trocar por R2 quando ativado no painel da Cloudflare.
+[[kv_namespaces]]
+binding = "ARQ"
+id = "cc5aee5ff32d452391bc3b79f7aa2ccc"
+
+# Segredos (nunca aqui): SESSAO_SEGREDO (assina o login) · BACKUP_TOKEN (exportação para o yamb-backup)
+
+[triggers]
+crons = ["17 6 * * *"]

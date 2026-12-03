@@ -480,7 +480,7 @@
   }
 
   /* ---------- Login de verdade: mesmo usuário e senha do interno de hoje ----------
-     Igual ao antigo: confere o resumo SHA-256 de "usuário|senha" no próprio navegador; a senha não é guardada nem enviada.
+     Igual ao antigo: confere o resumo SHA-256 de "usuário|senha" no próprio navegador; a senha não é guardada (só vai, por HTTPS, para os Quadros abrirem a sessão deles).
      A sessão vale enquanto a aba estiver aberta (sessionStorage), como cada pessoa entrava no antigo. */
   const ACESSO = { vitoria: ['vitoria.almeida', 'b366765602fdb2dc5d61389e83de17aeb6da7d5369850cbd04bcdbb7fc7e8f73'], gabriel: ['gabriel.santos', 'ef855223e5b55d6649a30cd2d607b30c063a2088afebc8470dfd679a0f0a5895'], yasmim: ['yasmim.barbara', 'b2f5cba45c9d33c38aa68dc6451fe020dcd1321702a24ac9969035eede67bc99'], anny: ['anny.vitoria', '9cf2a2bbd0cf39bca6fd04fb8301f198020a1a9e96aea9ad1b307cb1e9cb6a24'], brisa: ['brisa.franca', 'f8cbb523f6e1af7e08c4e8e6969007936d9238301e2fa7b9f364bb757e471af4'], marcus: ['marcus.fontes', '62fbab857890fe44b1a5579e4d17c0e912512ada5ccbadfae8aa99057cae53f9'], camille: ['camille.danylo', '10910c847e101ef6b9e1f24e2b1c56c82bfef4a9d7c893676330b9f3f5d707dc'], yngra: ['yngra.lyriel', '41d2b7ec2f0d0c1bcc8092869ac7d636b4c9f6b69d0f4b2493499a562423247f'], vitor: ['vitor.nascimento', 'a4859f403fed0d324001a307a02aa771520b8d6eb823c39e73999d1d54209495'] };
   const sha = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -493,7 +493,25 @@
     fixaEu(quem);
     if (aqui === 'login' || aqui === 'aviso-8h') location.hash = '#painel';
   }
-  window.sairDoInterno = () => { sessao.gravar(null); location.hash = '#login'; };
+  window.sairDoInterno = () => { sessao.gravar(null); fetch(QUADROS + '/api/sair', { method: 'POST', credentials: 'include' }).catch(() => {}); if ($('quadrosN')) $('quadrosN').hidden = true; location.hash = '#login'; };
+
+  /* ---------- Quadros (quadros.yamb.com.br): entra junto com o interno e mostra no menu quantos avisos/tarefas a pessoa tem ----------
+     A senha vai só por HTTPS para o servidor dos Quadros, que confere o mesmo resumo e abre a sessão dele. Não fica guardada. */
+  const QUADROS = 'https://quadros.yamb.com.br';
+  function contaQuadros() {
+    const n = $('quadrosN'); if (!n || !sessao.ler()) return;
+    fetch(QUADROS + '/api/minhas', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d || d.quem !== sessao.ler()) { n.hidden = true; return; }
+      const t = (d.tarefas || []).length, a = d.avisos || 0, v = a || t;
+      n.hidden = !v; n.textContent = v > 99 ? '99+' : String(v);
+      $('irQuadros').setAttribute('aria-label', 'Quadros' + (a ? ' · ' + a + (a > 1 ? ' avisos novos' : ' aviso novo') : '') + (t ? ' · ' + t + (t > 1 ? ' tarefas em aberto' : ' tarefa em aberto') : ''));
+    }).catch(() => {});
+  }
+  function entraQuadros(usuario, senha) {
+    fetch(QUADROS + '/api/entrar', { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ usuario, senha }) }).then(contaQuadros, () => {});
+  }
+  setTimeout(contaQuadros, 1500); setInterval(contaQuadros, 120000);
+  addEventListener('focus', contaQuadros);
   const PAPEL = { vitoria: 'Direção de Conteúdo', gabriel: 'COO / Branding', yasmim: 'CEO / Diretora Geral', anny: 'Planejamento', brisa: 'Social Media', marcus: 'Designer Gráfico', camille: 'Edição de Vídeo', yngra: 'Secretária', vitor: 'Administrativo' };
   const loginDe = (k) => ACESSO[k][0];
   const alvoDe = (u) => { u = String(u || '').trim().toLowerCase().replace(/@yamb\.com\.br$/, ''); return Object.keys(TEAM).find((k) => loginDe(k) === u || k === u); };
@@ -517,6 +535,7 @@
       lgPwd.value = ''; // a senha não fica guardada em lugar nenhum
       if (!certo) { $('lgErro').textContent = 'Usuário ou senha incorretos.'; lgPwd.focus(); return; }
       sessao.gravar(al); lgUsr.value = ''; pintaLogin();
+      entraQuadros(ACESSO[al][0], senha);
       porteiro();
     };
   }

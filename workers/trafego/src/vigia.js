@@ -118,6 +118,7 @@ const PAGINAS = [
   { nome: "Interno (computador)", url: "https://yamb.com.br/interno/", marca: "/interno/grava.js?v=" },
   { nome: "App (celular)", url: "https://app.yamb.com.br/", marca: "/interno/grava.js?v=", ua: UA_CEL },
   { nome: "Painel de tráfego", url: "https://yamb.com.br/trafego/", marca: "Tráfego" },
+  { nome: "Quadros", url: "https://quadros.yamb.com.br/api/saude", marca: "\"ok\":true" },
 ];
 
 async function cuidarPaginas(st) {
@@ -129,7 +130,7 @@ async function cuidarPaginas(st) {
       ok = r.ok && t.includes(pg.marca); det = r.ok ? (ok ? "" : "abriu, mas sem o conteúdo esperado") : "respondeu " + r.status;
       // os arquivos do interno precisam abrir também (um .js quebrado deixa a tela em branco)
       if (ok && pg.marca.startsWith("/interno/")) {
-        for (const a of [...new Set(t.match(/\/interno\/[a-z]+\.(?:js|css)\?v=[0-9a-f]+/g) || [])]) {
+        for (const a of [...new Set(t.match(/\/interno\/[a-z]+\.(?:js|css)\?v=[0-9a-z]+/g) || [])]) {
           const ra = await fetch(new URL(a, pg.url), { headers: { "User-Agent": pg.ua || "Mozilla/5.0 YAMB-vigia" } });
           if (!ra.ok) { ok = false; det = a.split("?")[0] + " respondeu " + ra.status; break; }
         }

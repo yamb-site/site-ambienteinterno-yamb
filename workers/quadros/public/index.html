@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#120d08">
+<title>Quadros · YAMB</title>
+<link rel="icon" type="image/png" href="/flor-64.png">
+<link rel="apple-touch-icon" href="/flor-192.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/app.css?v=1">
+</head>
+<body>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
+<header class="topo" id="topo" hidden>
+  <a class="marca" href="#/" aria-label="Quadros · início"><img src="/flor-64.png" alt="" width="28" height="28"><span>Quadros</span></a>
+  <nav class="trilha" id="trilha" aria-label="Você está em"></nav>
+  <div class="acoes">
+    <a class="bt-ico" href="#/busca" aria-label="Buscar cards"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></a>
+    <button type="button" class="bt-ico" id="btSino" aria-label="Avisos" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 1112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 003.4 0"/></svg><i class="cont" id="sinoN" hidden></i></button>
+    <a class="bt-ico" href="https://yamb.com.br/interno/" aria-label="Voltar ao interno"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/></svg></a>
+    <button type="button" class="eu" id="btEu" aria-label="Sua conta"></button>
+  </div>
+</header>
+<div class="pop" id="popSino" hidden role="dialog" aria-label="Avisos"></div>
+<div class="pop pop-eu" id="popEu" hidden role="dialog" aria-label="Sua conta"></div>
+<main id="conteudo" tabindex="-1"><p class="mut carregando">Carregando…</p></main>
+<div class="modal" id="modal" hidden><div class="modal-fundo" data-fecha></div><div class="modal-caixa" role="dialog" aria-modal="true" aria-labelledby="mTit" id="modalCaixa"></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js?v=1"></script>
+</body>
+</html>

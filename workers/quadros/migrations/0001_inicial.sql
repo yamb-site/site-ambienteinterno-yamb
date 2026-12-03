@@ -1,0 +1,14 @@
+CREATE TABLE quadros (id TEXT PRIMARY KEY, nome TEXT NOT NULL, tipo TEXT NOT NULL DEFAULT 'equipe', cliente TEXT, criado_por TEXT, criado_em INTEGER, arquivado INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE colunas (id TEXT PRIMARY KEY, quadro_id TEXT NOT NULL, nome TEXT NOT NULL, ordem REAL NOT NULL, finaliza INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX colunas_quadro ON colunas(quadro_id);
+CREATE TABLE cards (id TEXT PRIMARY KEY, quadro_id TEXT NOT NULL, coluna_id TEXT NOT NULL, ordem REAL NOT NULL, titulo TEXT NOT NULL, descricao TEXT NOT NULL DEFAULT '', capa TEXT, responsaveis TEXT NOT NULL DEFAULT '[]', prazo TEXT, etiquetas TEXT NOT NULL DEFAULT '[]', checklist TEXT NOT NULL DEFAULT '[]', demanda TEXT, criado_por TEXT, criado_em INTEGER, atualizado_em INTEGER, concluido_em INTEGER, arquivado INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX cards_quadro ON cards(quadro_id, arquivado);
+CREATE TABLE etiquetas (id TEXT PRIMARY KEY, quadro_id TEXT NOT NULL, nome TEXT NOT NULL, cor TEXT NOT NULL);
+CREATE TABLE comentarios (id TEXT PRIMARY KEY, card_id TEXT NOT NULL, quem TEXT NOT NULL, texto TEXT NOT NULL, em INTEGER NOT NULL);
+CREATE INDEX comentarios_card ON comentarios(card_id);
+CREATE TABLE arquivos (id TEXT PRIMARY KEY, card_id TEXT NOT NULL, nome TEXT NOT NULL, tipo TEXT NOT NULL, bytes INTEGER NOT NULL, quem TEXT, em INTEGER, apagado INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX arquivos_card ON arquivos(card_id);
+CREATE TABLE historico (id INTEGER PRIMARY KEY AUTOINCREMENT, card_id TEXT, quadro_id TEXT, quem TEXT, acao TEXT NOT NULL, em INTEGER NOT NULL);
+CREATE INDEX historico_card ON historico(card_id);
+CREATE TABLE avisos (id INTEGER PRIMARY KEY AUTOINCREMENT, para TEXT NOT NULL, quem TEXT, card_id TEXT, quadro_id TEXT, texto TEXT NOT NULL, em INTEGER NOT NULL, lido INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX avisos_para ON avisos(para, lido);
