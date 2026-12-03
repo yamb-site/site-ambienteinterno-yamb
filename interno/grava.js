@@ -197,6 +197,8 @@
   });
   // planejamento — igual ao setPlano
   const setPlano = (cliente, status) => mudar((d) => { d.planos = d.planos.map((p) => p.cliente === cliente ? { ...p, status } : p); });
+  // kanban do planejamento: muda situação e/ou link do planejamento de uma vez (campos extras no mesmo registro do cliente)
+  const setPlanoCampos = (cliente, patch) => mudar((d) => { d.planos = d.planos.map((p) => p.cliente === cliente ? { ...p, ...patch } : p); });
   // pagamento dos vídeos — igual ao setPagoVideo (só a direção)
   const FIN = ['yasmim', 'gabriel', 'vitor'];
   const setPagoVideo = (mes, pago, info, quem) => {
@@ -236,5 +238,5 @@
   });
 
   addEventListener('beforeunload', (e) => { if (sujo || gravando) { e.preventDefault(); e.returnValue = ''; } });
-  window.Grava = { ler, mudar, cadastrar, setStory, marcarStory, setPlano, setPagoVideo, salvarAvaliacao, setTipo, moverEtapa, acoes, aprovar, pedirAjuste, marcarChecklist, naoPostado, estado: () => estado, ouvir: (f) => { ouvintes.push(f); }, rev: () => rev, _merge: merge };
+  window.Grava = { ler, mudar, cadastrar, setStory, marcarStory, setPlano, setPlanoCampos, setPagoVideo, salvarAvaliacao, setTipo, moverEtapa, acoes, aprovar, pedirAjuste, marcarChecklist, naoPostado, estado: () => estado, ouvir: (f) => { ouvintes.push(f); }, rev: () => rev, _merge: merge };
 })();

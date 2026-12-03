@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Painel YAMB · prévia</title>
 <link rel="icon" href="/favicon.ico">
-<link rel="stylesheet" href="/interno/base.css?v=9303528b">
+<link rel="stylesheet" href="/interno/base.css?v=pl20261203">
 <style>
 @font-face{font-family:"Monument Extended";src:url("/assets/fonts/MonumentExtended-Ultrabold.otf") format("opentype");font-weight:800;font-display:swap}
 @font-face{font-family:"Sora";src:url("/assets/fonts/Sora-Light.ttf") format("truetype");font-weight:300;font-display:swap}
@@ -653,7 +653,7 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
 .avl{display:flex;align-items:center;gap:10px;font-size:12.5px}
 .avl .elip{flex:1;min-width:0;white-space:normal}
 #tela-planejamento [hidden]{display:none!important}
-.plkpi{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:18px}
+.plkpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
 .plkpi .pk{padding:18px 20px;gap:6px}.plkpi .num{font-size:30px}.plkpi .mut{font-size:12px}
 .plkpi .alerta .num{color:var(--bad)}
 .plalerta{display:flex;align-items:center;gap:12px;padding:14px 20px;border-radius:18px;background:rgba(240,165,148,.08);border:1px solid rgba(240,165,148,.3);color:var(--bad);font-size:13.5px}
@@ -663,10 +663,36 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
 .pltab td{padding:11px 14px;border-top:1px solid rgba(247,228,206,.06)}
 .plcli{display:flex;align-items:center;gap:10px;font-weight:600}
 .plav{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(243,172,47,.14);color:var(--gold-300);font-size:12px;font-weight:700;flex:none}
-@media (max-width:1100px){.plkpi{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:1100px){.plkpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.plboard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start}
+.plcol{display:flex;flex-direction:column;gap:10px;min-height:220px;padding:14px;border-radius:22px;background:rgba(247,228,206,.03);border:1px solid rgba(247,228,206,.08);transition:border-color .15s,background .15s}
+.plcol.sobre{border-color:var(--c);background:color-mix(in srgb,var(--c) 7%,transparent)}
+.plcol h2{display:flex;align-items:center;gap:8px;margin:2px 4px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.14em;font-weight:600;color:var(--ink-200,#ddd)}
+.plcol h2 i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.plcol h2 b{margin-left:auto;font-size:12px;color:var(--c)}
+.plvazio{margin:6px 4px;font-size:12.5px}
+.plcard{display:flex;flex-direction:column;gap:9px;padding:13px 14px;border-radius:16px;background:rgba(18,18,18,.88);border:1px solid rgba(247,228,206,.1);border-left:3px solid var(--c);cursor:grab;font-size:13px}
+.plcard:active{cursor:grabbing}.plcard.arrasta{opacity:.35}
+.plcard .plcli .elip{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pltr{font-size:11px;font-weight:600;color:var(--ink-300);text-decoration:none}.pltr:hover{color:var(--gold-300)}
+.plinfo,.plpor,.pldica{font-size:11.5px;margin:0}
+.pllk{display:flex;align-items:center;gap:10px}
+.pllk a{display:inline-flex;align-items:center;gap:6px;color:var(--gold-300);font-weight:600;text-decoration:none}.pllk a:hover{text-decoration:underline}
+.pltroca,.pladd{font:inherit;background:none;border:0;cursor:pointer;padding:0}
+.pltroca{margin-left:auto;font-size:11.5px;color:var(--ink-300);text-decoration:underline}
+.pladd{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;height:32px;padding:0 12px;border-radius:999px;border:1px dashed rgba(243,172,47,.5);color:var(--gold-300);font-size:12px;font-weight:600}
+.pladd:hover{background:rgba(243,172,47,.08)}
+.pllink{display:flex;flex-wrap:wrap;gap:8px}.pllink .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.pllink input{flex:1 1 100%;height:36px;padding:0 12px;border-radius:10px;border:1px solid rgba(243,172,47,.45);background:#141414;color:inherit;font:inherit;font-size:12.5px}
+.pllink .botao{height:32px;padding:0 14px;font-size:12px}.pllink .chip{height:32px;padding:0 12px;font-size:12px}
+.plmov{display:flex;justify-content:space-between;gap:6px}
+.plmov .chip{height:28px;padding:0 10px;font-size:11px}
+@media (min-width:901px){.plcol{max-height:calc(100vh - 300px);min-height:320px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(247,228,206,.18) transparent}.plcol h2{position:sticky;top:-14px;z-index:1;margin:-14px -14px 0;padding:16px 18px 10px;background:#161310;border-radius:22px 22px 0 0}}
+@media (max-width:900px){.plboard{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:12px;padding-bottom:6px;-webkit-overflow-scrolling:touch}.plcol{flex:0 0 86%;scroll-snap-align:start;min-height:0}}
+@media (max-width:760px){.plkpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .trilho a.ico{position:relative}.alerta-saude{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:#F0A594;box-shadow:0 0 0 2px #1a120b}.alerta-saude[hidden]{display:none}.trilho .ico[hidden]{display:none!important}
 </style>
-<link rel="stylesheet" href="/interno/app.css?v=9303528b">
+<link rel="stylesheet" href="/interno/app.css?v=pl20261203">
 </head>
 <body>
 <div class="fundo"><span class="luz1"></span><span class="luz2"></span><span class="grade"></span><img class="tex" src="/assets/bg-dark-texture-min.png" alt=""></div>
@@ -1051,11 +1077,10 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
 </section>
 </main>
 <main id="tela-planejamento" hidden>
-<div class="card l3 plhero"><div><h1 class="num" style="font-size:30px;margin:0">Planejamento</h1><p class="mut" style="margin:6px 0 0">Nenhum cliente pode ficar sem planejamento do mês.</p></div></div>
+<div class="card l3 plhero"><div><h1 class="num" style="font-size:30px;margin:0">Planejamento</h1><p class="mut" style="margin:6px 0 0">Nenhum cliente sem planejamento no mês. Mova o card de coluna e anexe o link do planejamento.</p></div></div>
 <div class="l3 plkpi" id="plKpi"></div>
 <div class="l3 plalerta" id="plAlerta" role="alert" hidden></div>
-<div class="l3" id="plFil" style="display:flex;gap:8px;flex-wrap:wrap"></div>
-<div class="card l3" style="padding:8px 10px"><table class="pltab"><thead><tr><th>Cliente</th><th>Período</th><th>Responsável</th><th>Situação</th><th>Trello</th></tr></thead><tbody id="plTab"><tr><td colspan="5" class="mut">Carregando…</td></tr></tbody></table></div>
+<div class="l3 plboard" id="plBoard"><p class="mut">Carregando…</p></div>
 </main>
 <main id="tela-trafego" hidden>
 <iframe id="trafegoFrame" title="Painel de Tráfego" loading="lazy"></iframe>
@@ -1085,8 +1110,8 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
 </div>
 <div class="aviso" id="aviso">Carregando o ambiente interno…</div>
 
-<script src="/interno/base.js?v=9303528b"></script>
-<script src="/interno/grava.js?v=9303528b"></script>
+<script src="/interno/base.js?v=pl20261203"></script>
+<script src="/interno/grava.js?v=pl20261203"></script>
 <script>
 (() => {
   const SHEET = 'https://script.google.com/macros/s/AKfycbyPxkrBAfkxtYeqvce4heiS6zqFl6J702Ab_qR2k3EdYooglJ9ZInXmlY4Md2K4JJXi/exec';
@@ -1995,8 +2020,8 @@ button.ico{border:0;background:none;cursor:pointer;padding:0}
   addEventListener('hashchange', vai); vai();
 })();
 </script>
-<script src="/interno/extras.js?v=9303528b"></script>
-<script src="/interno/app.js?v=9303528b"></script>
+<script src="/interno/extras.js?v=pl20261203"></script>
+<script src="/interno/app.js?v=pl20261203"></script>
 <script>/* Notificações do ambiente interno no celular e no computador.
    Sem configuração: avisa enquanto o ambiente estiver aberto (mesmo em outra aba ou minimizado).
    Com ONESIGNAL_APP_ID preenchido (+ chaves no Apps Script): avisa também com o ambiente fechado. */

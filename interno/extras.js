@@ -377,24 +377,69 @@
     $('notifN').hidden = !nv; $('notifN').textContent = nv > 99 ? '99+' : nv;
   }
 
-  /* ---------- Planejamento ---------- */
-  const PORDER = ['Sem planejamento', 'Ajustes', 'Em desenvolvimento', 'Aguardando aprovação', 'Concluído'];
-  const PCOR = { 'Concluído': 'var(--ok)', 'Em desenvolvimento': 'var(--gold-300)', 'Aguardando aprovação': 'var(--gold-200)', 'Ajustes': 'var(--bad)', 'Sem planejamento': 'var(--bad)' };
-  let pFil = 'Todos';
+  /* ---------- Planejamento: kanban A fazer · Em desenvolvimento · Pronto ----------
+     Os status gravados continuam os mesmos de sempre (Sem planejamento, Ajustes, Em desenvolvimento, Aguardando aprovação,
+     Concluído); cada coluna junta os seus. O link do planejamento fica no próprio registro do cliente (campo "link"). */
+  const PCOLS = [
+    { id: 'fazer', nome: 'A fazer', st: ['Sem planejamento', 'Ajustes'], c: 'var(--bad)' },
+    { id: 'dev', nome: 'Em desenvolvimento', st: ['Em desenvolvimento', 'Aguardando aprovação'], c: 'var(--gold-300)' },
+    { id: 'pronto', nome: 'Pronto', st: ['Concluído'], c: 'var(--ok)' },
+  ];
+  const colDe = (s) => PCOLS.findIndex((k) => k.st.includes(s)) < 0 ? 0 : PCOLS.findIndex((k) => k.st.includes(s));
+  const urlOk = (t) => { t = String(t || '').trim(); if (!t) return ''; if (!/^https?:\/\//i.test(t)) t = 'https://' + t; try { const u = new URL(t); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href : ''; } catch (e) { return ''; } };
+  let pLink = null, pDepois = null; // cliente com o campo de link aberto; situação a aplicar depois de anexar
+  const pGrava = async (cliente, patch, msg) => { const ok = await window.Grava.setPlanoCampos(cliente, patch); toast(titulo(cliente) + ': ' + msg + (ok ? '.' : ' (vai tentar de novo).')); };
+  function pMover(cliente, col) {
+    const p = ((banco && banco.planos) || []).find((x) => x.cliente === cliente); if (!p || colDe(p.status) === col) return;
+    const st = PCOLS[col].st[0];
+    if (col === 2 && !p.link) { pLink = cliente; pDepois = st; pintaPlan(); toast('Anexe o link do planejamento para marcar como pronto.'); return; }
+    pGrava(cliente, { status: st }, PCOLS[col].nome);
+  }
   function pintaPlan() {
-    const pl = (banco && banco.planos) || [], c = (s) => pl.filter((p) => p.status === s).length, h = new Date();
+    const pl = (banco && banco.planos) || [], h = new Date(), quem = eu();
+    const n = (k) => pl.filter((p) => colDe(p.status) === k).length;
     const mes = MESES[h.getMonth()].slice(0, 3); const Mes = mes.charAt(0).toUpperCase() + mes.slice(1);
-    $('plKpi').innerHTML = [['Clientes', pl.length], ['Planejamento pronto', c('Concluído')], ['Em desenvolvimento', c('Em desenvolvimento')], ['Aguardando aprovação', c('Aguardando aprovação')], ['Sem planejamento', c('Sem planejamento')]]
-      .map(([k, n], j) => '<div class="card pk' + (j === 4 && n ? ' alerta' : '') + '"><span class="num">' + n + '</span><span class="mut">' + k + '</span></div>').join('');
-    const sp = c('Sem planejamento');
+    $('plKpi').innerHTML = [['Clientes', pl.length], ['A fazer', n(0)], ['Em desenvolvimento', n(1)], ['Pronto', n(2)]]
+      .map(([k, v], j) => '<div class="card pk' + (j === 1 && v ? ' alerta' : '') + '"><span class="num">' + v + '</span><span class="mut">' + k + '</span></div>').join('');
+    const sp = pl.filter((p) => p.status === 'Sem planejamento').length;
     $('plAlerta').hidden = !sp;
     $('plAlerta').innerHTML = I('M12 9v4M12 17h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z', 18) + '<span><b>' + plural(sp, 'cliente', 'clientes') + ' sem planejamento de ' + Mes + '/' + h.getFullYear() + '.</b> Prioridade da semana.</span>';
-    $('plFil').innerHTML = ['Todos', ...PORDER].map((s) => '<button type="button" class="chip' + (pFil === s ? ' on' : '') + '" data-s="' + s + '">' + s + (s !== 'Todos' ? ' <b>' + c(s) + '</b>' : '') + '</button>').join('');
-    $('plFil').querySelectorAll('button').forEach((b) => { b.onclick = () => { pFil = b.dataset.s; pintaPlan(); }; });
-    const l = (pFil === 'Todos' ? pl : pl.filter((p) => p.status === pFil)).slice().sort((a, b) => PORDER.indexOf(a.status) - PORDER.indexOf(b.status) || a.cliente.localeCompare(b.cliente));
-    $('plTab').innerHTML = l.map((p) => '<tr><td><span class="plcli"><span class="plav">' + esc(titulo(p.cliente).slice(0, 1)) + '</span>' + esc(titulo(p.cliente)) + '</span></td><td>' + esc(p.periodo || '—') + '</td><td>' + esc(p.responsavel || '—') + '</td><td><label class="plsel" style="--c:' + (PCOR[p.status] || 'var(--ink-300)') + '"><span class="sr">Situação de ' + esc(titulo(p.cliente)) + '</span><select data-plano="' + esc(p.cliente) + '">' + PORDER.map((o) => '<option' + (o === p.status ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label></td><td>' + (p.trello ? '<a href="' + esc(p.trello) + '" target="_blank" rel="noopener">Trello →</a>' : '<span class="mut">—</span>') + '</td></tr>').join('') ||
-      '<tr><td colspan="5" class="mut">Nenhum cliente nessa situação.</td></tr>';
-    $('plTab').querySelectorAll('[data-plano]').forEach((sel) => { sel.onchange = async () => { sel.disabled = true; const ok = await window.Grava.setPlano(sel.dataset.plano, sel.value); toast(titulo(sel.dataset.plano) + ': ' + sel.value + (ok ? '.' : ' (vai tentar de novo).')); }; });
+    const card = (p) => {
+      const k = colDe(p.status), col = PCOLS[k], nm = esc(titulo(p.cliente)), cl = esc(p.cliente);
+      const sub = col.st.length > 1 ? '<label class="plsel" style="--c:' + col.c + '"><span class="sr">Situação de ' + nm + '</span><select data-sub="' + cl + '">' + col.st.map((o) => '<option' + (o === p.status ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label>' : '';
+      const info = [p.periodo, p.responsavel].filter(Boolean).map(esc).join(' · ');
+      const lk = pLink === p.cliente
+        ? '<form class="pllink" data-form="' + cl + '"><label class="sr" for="pl-l-' + cl + '">Link do planejamento de ' + nm + '</label><input id="pl-l-' + cl + '" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Cole o link do planejamento" value="' + esc(p.link || '') + '" required><button type="submit" class="botao">Salvar</button><button type="button" class="chip" data-cancela>Cancelar</button></form>' + (pDepois ? '<p class="mut pldica">Depois de salvar, o card vai para Pronto.</p>' : '')
+        : p.link
+          ? '<div class="pllk"><a href="' + esc(p.link) + '" target="_blank" rel="noopener">' + I('M10 14a5 5 0 007.5.5l3-3a5 5 0 00-7-7l-1.7 1.7M14 10a5 5 0 00-7.5-.5l-3 3a5 5 0 007 7l1.7-1.7', 15) + 'Abrir planejamento</a><button type="button" class="pltroca" data-link="' + cl + '">trocar</button></div>' + (p.linkPor ? '<span class="mut plpor">anexado por ' + esc(primeiro(p.linkPor)) + (p.linkEm ? ' · ' + esc(p.linkEm) : '') + '</span>' : '')
+          : '<button type="button" class="pladd" data-link="' + cl + '">' + I('M12 5v14M5 12h14', 15) + 'Anexar link do planejamento</button>';
+      return '<article class="plcard" draggable="' + (pLink !== p.cliente) + '" data-cli="' + cl + '" style="--c:' + col.c + '"><div class="plcli"><span class="plav">' + esc(titulo(p.cliente).slice(0, 1)) + '</span><span class="elip">' + nm + '</span>' +
+        (p.trello ? '<a class="pltr" href="' + esc(p.trello) + '" target="_blank" rel="noopener">Trello</a>' : '') + '</div>' + (info ? '<span class="mut plinfo">' + info + '</span>' : '') + sub + lk +
+        '<div class="plmov">' + (k > 0 ? '<button type="button" class="chip" data-mov="' + (k - 1) + '" aria-label="Mover ' + nm + ' para ' + PCOLS[k - 1].nome + '">← ' + PCOLS[k - 1].nome + '</button>' : '<span></span>') +
+        (k < 2 ? '<button type="button" class="chip" data-mov="' + (k + 1) + '" aria-label="Mover ' + nm + ' para ' + PCOLS[k + 1].nome + '">' + PCOLS[k + 1].nome + ' →</button>' : '') + '</div></article>';
+    };
+    const ord = (a, b) => col0(a) - col0(b) || a.cliente.localeCompare(b.cliente), col0 = (p) => PCOLS[colDe(p.status)].st.indexOf(p.status);
+    $('plBoard').innerHTML = PCOLS.map((c, k) => { const l = pl.filter((p) => colDe(p.status) === k).sort(ord);
+      return '<section class="plcol" data-col="' + k + '" style="--c:' + c.c + '" aria-label="' + c.nome + '"><h2><i></i>' + c.nome + '<b>' + l.length + '</b></h2>' + (l.map(card).join('') || '<p class="mut plvazio">Nenhum cliente aqui.</p>') + '</section>'; }).join('');
+    const B = $('plBoard');
+    B.querySelectorAll('[data-sub]').forEach((sel) => { sel.onchange = () => { sel.blur(); sel.disabled = true; pGrava(sel.dataset.sub, { status: sel.value }, sel.value); }; });
+    B.querySelectorAll('[data-mov]').forEach((b) => { b.onclick = () => pMover(b.closest('.plcard').dataset.cli, +b.dataset.mov); });
+    B.querySelectorAll('[data-link]').forEach((b) => { b.onclick = () => { pLink = b.dataset.link; pDepois = null; pintaPlan(); }; });
+    B.querySelectorAll('[data-cancela]').forEach((b) => { b.onclick = () => { pLink = pDepois = null; pintaPlan(); }; });
+    B.querySelectorAll('[data-form]').forEach((f) => {
+      const inp = f.querySelector('input'); inp.focus();
+      f.onsubmit = (e) => { e.preventDefault(); const u = urlOk(inp.value); if (!u) { inp.setCustomValidity('Cole um link válido (ex.: https://docs.google.com/…)'); inp.reportValidity(); inp.oninput = () => inp.setCustomValidity(''); return; }
+        const cli = f.dataset.form, patch = { link: u, linkPor: quem, linkEm: new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) };
+        if (pDepois) patch.status = pDepois; pLink = pDepois = null; inp.blur(); pGrava(cli, patch, patch.status ? 'link anexado · Pronto' : 'link do planejamento salvo'); };
+    });
+    // arrastar e soltar (computador)
+    let arr = null;
+    B.querySelectorAll('.plcard').forEach((c) => { c.ondragstart = (e) => { if (e.target.closest('input,select,button,a')) return; arr = c.dataset.cli; c.classList.add('arrasta'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', arr); }; c.ondragend = () => { c.classList.remove('arrasta'); B.querySelectorAll('.plcol').forEach((x) => x.classList.remove('sobre')); }; });
+    B.querySelectorAll('.plcol').forEach((col) => {
+      col.ondragover = (e) => { if (!arr) return; e.preventDefault(); col.classList.add('sobre'); };
+      col.ondragleave = (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('sobre'); };
+      col.ondrop = (e) => { e.preventDefault(); col.classList.remove('sobre'); const c = arr; arr = null; if (c) pMover(c, +col.dataset.col); };
+    });
   }
 
   /* ---------- Avaliação do dia ---------- */
@@ -502,7 +547,7 @@
 
   const abrePeloEndereco = () => { const m = location.hash.match(/^#demanda\/(.+)$/); if (m && banco && gav.hidden) { if (!abre(decodeURIComponent(m[1]))) history.replaceState(null, '', location.pathname + '#painel'); } };
   addEventListener('hashchange', abrePeloEndereco);
-  window.pintaExtras = (b) => { banco = b; abrePeloEndereco(); refresca(); contadores(); if (!$('plTab').contains(document.activeElement)) pintaPlan(); if (!pop.hidden) pintaNotif(); if (!pAv.contains(document.activeElement)) pintaAval(); };
+  window.pintaExtras = (b) => { banco = b; abrePeloEndereco(); refresca(); contadores(); { const ae = document.activeElement; if (!pLink && !(ae && $('plBoard').contains(ae) && /^(INPUT|SELECT)$/.test(ae.tagName))) pintaPlan(); } if (!pop.hidden) pintaNotif(); if (!pAv.contains(document.activeElement)) pintaAval(); };
   pintaEuBt();
   $('euSel').addEventListener('change', () => { pintaEuBt(); contadores(); pintaAval(); if (banco) ['pintaIndicadores', 'pintaPaineis', 'pintaAprov', 'pintaCadastro'].forEach((f) => window[f] && window[f](banco)); });
 
