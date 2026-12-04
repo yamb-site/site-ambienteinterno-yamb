@@ -54,10 +54,10 @@
     const vids = usa.filter((x) => x.tipo === 'V'), fotos = usa.filter((x) => x.tipo === 'F'), auds = usa.filter((x) => x.tipo === 'A');
     const pri = vids.find((x) => x.papel === 'principal') || vids[0] || fotos[0] || auds[0];
     const l = ['LINK PARA EDITAR - ' + pri.link];
+    const au = pri.tipo === 'A' ? auds.filter((x) => x !== pri) : auds; // áudio gravado à parte vai colado ao vídeo, cada um com seu link
+    au.forEach((x) => l.push('ÁUDIO - ' + x.link));
     const alt = vids.filter((x) => x !== pri && x.papel === 'alternativo'), apo = vids.filter((x) => x !== pri && x.papel !== 'alternativo');
     if (alt.length) l.push('', 'TAKE ALTERNATIVO', ...alt.map((x) => x.link));
-    const au = auds.filter((x) => x !== pri);
-    if (au.length) l.push('', 'ÁUDIO', ...au.map((x) => x.link));
     if (apo.length) l.push('', 'APOIO (IMAGENS SEM FALA)', ...apo.map((x) => x.link));
     const fs = fotos.filter((x) => x !== pri);
     if (fs.length) l.push('', 'FOTOS', ...fs.map((x) => x.link));
