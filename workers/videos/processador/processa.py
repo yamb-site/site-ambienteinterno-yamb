@@ -11,6 +11,7 @@ Uso:  python processa.py            (uma passada pela fila)
 Config: ~/.yamb-videos/config.json  {"site": "https://videos.yamb.com.br", "token": "<PROC_TOKEN>"}
 """
 import json, os, re, shutil, subprocess, sys, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 CASA = os.path.expanduser('~/.yamb-videos')
 LOTES = os.path.join(CASA, 'lotes')
@@ -41,7 +42,10 @@ def ouve(wav):
     global _modelo
     if _modelo is None:
         from faster_whisper import WhisperModel
-        _modelo = WhisperModel('small', device='cpu', compute_type='int8')
+        try:  # placa de vídeo do Mac (2,4x mais rápido no teste); se falhar, processador normal
+            _modelo = WhisperModel('small', device='mps', compute_type='float16')
+        except Exception:
+            _modelo = WhisperModel('small', device='cpu', compute_type='int8')
     segs, _ = _modelo.transcribe(wav, language='pt', vad_filter=True)
     return ' '.join(s.text.strip() for s in segs).strip()
 
@@ -89,37 +93,44 @@ def prepara(lote):
     fotos = [x for x in itens if x['tipo'] == 'F']
     FF = ffmpeg()
     api('lote/%s/estado' % lid, {'status': 'preparando', 'etapa': 'Baixando e ouvindo os vídeos', 'feitos': 0, 'total': len(videos)})
-    feitos = 0
-    for x in videos:
+    def corta(x):
+        """Baixa um vídeo/áudio, tira o som (wav) e os 8 quadros, e apaga o arquivo. Roda 3 ao mesmo tempo."""
         n = x['ordem']
         audio = x['tipo'] == 'A'
         mosaico = os.path.join(pasta, 'v%03d.jpg' % n)
-        pronto = os.path.exists(mosaico) or audio
-        if not (pronto and x.get('fala') is not None):
-            mov = os.path.join(pasta, 'v%03d.mov' % n)
-            wav = os.path.join(pasta, 'v%03d.wav' % n)
-            try:
-                baixa(x.get('baixar') or x['base'] + '=dv', mov)
-                info = subprocess.run([FF, '-i', mov], capture_output=True, text=True).stderr
-                m = re.search(r'Duration: (\d+):(\d+):([\d.]+)', info)
-                dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else (x.get('dur') or 1)
+        wav = os.path.join(pasta, 'v%03d.wav' % n)
+        if (os.path.exists(mosaico) or audio) and x.get('fala') is not None:
+            return x, None, x.get('dur')
+        mov = os.path.join(pasta, 'v%03d.mov' % n)
+        try:
+            baixa(x.get('baixar') or x['base'] + '=dv', mov)
+            info = subprocess.run([FF, '-i', mov], capture_output=True, text=True).stderr
+            m = re.search(r'Duration: (\d+):(\d+):([\d.]+)', info)
+            dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else (x.get('dur') or 1)
+            if x.get('fala') is None:
                 subprocess.run([FF, '-y', '-loglevel', 'error', '-i', mov, '-vn', '-ac', '1', '-ar', '16000', wav], check=True)
-                if not audio:
-                    fps = 8 / max(dur, 1)
-                    subprocess.run([FF, '-y', '-loglevel', 'error', '-i', mov, '-vf', 'fps=%.4f,scale=270:-2,tile=4x2' % fps, '-frames:v', '1', mosaico], check=True)
-            finally:
-                if os.path.exists(mov):
-                    os.remove(mov)  # o vídeo nunca fica guardado
-            fala = x['fala'] if x.get('fala') is not None else (ouve(wav) if os.path.exists(wav) else '')
-            if os.path.exists(wav):
-                os.remove(wav)
             if not audio:
+                fps = 8 / max(dur, 1)
+                subprocess.run([FF, '-y', '-loglevel', 'error', '-i', mov, '-vf', 'fps=%.4f,scale=270:-2,tile=4x2' % fps, '-frames:v', '1', mosaico], check=True)
                 rotula(mosaico, 'n%d' % n)
-            x['fala'], x['dur'] = fala, round(dur, 1)
-            api('lote/%s/itens' % lid, {'itens': [{'id': x['id'], 'dur': x['dur'], 'fala': fala}]})
-        feitos += 1
-        api('lote/%s/estado' % lid, {'status': 'preparando', 'etapa': 'Baixando e ouvindo os vídeos', 'feitos': feitos, 'total': len(videos)})
-        print('video', n, x.get('dur'), (x.get('fala') or '')[:80], flush=True)
+        finally:
+            if os.path.exists(mov):
+                os.remove(mov)  # o vídeo nunca fica guardado
+        return x, wav, dur
+
+    feitos = 0
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for fut in as_completed([pool.submit(corta, x) for x in videos]):
+            x, wav, dur = fut.result()
+            if wav:  # a transcrição roda uma por vez, enquanto os próximos baixam
+                fala = x['fala'] if x.get('fala') is not None else (ouve(wav) if os.path.exists(wav) else '')
+                if os.path.exists(wav):
+                    os.remove(wav)
+                x['fala'], x['dur'] = fala, round(dur, 1)
+                api('lote/%s/itens' % lid, {'itens': [{'id': x['id'], 'dur': x['dur'], 'fala': fala}]})
+            feitos += 1
+            api('lote/%s/estado' % lid, {'status': 'preparando', 'etapa': 'Baixando e ouvindo os vídeos', 'feitos': feitos, 'total': len(videos)})
+            print('video', x['ordem'], x.get('dur'), (x.get('fala') or '')[:80], flush=True)
     for x in fotos:
         dest = os.path.join(pasta, 'f%03d.jpg' % x['ordem'])
         if not os.path.exists(dest):
