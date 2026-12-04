@@ -4,7 +4,7 @@
    Fase 1: SÓ CONFERÊNCIA. Nada é gravado no Trello e nada é alterado no Google Fotos.
    Login: mesmo usuário e senha do interno, mas só a direção (Gabriel, Yasmim, Vitória). */
 import { EQUIPE, GESTAO } from '../../quadros/src/equipe.js';
-import { trelloLigado, enviaCard, desfazCard, planejamento, partesCard } from './trello.js';
+import { trelloLigado, enviaCard, desfazCard, planejamento, partesCard, quadros, escolheQuadro } from './trello.js';
 
 const DIA = 864e5, SESSAO_DIAS = 30;
 const PAPEIS = ['principal', 'alternativo', 'apoio', 'falso', 'foto', 'audio'];
@@ -206,6 +206,11 @@ async function proc(req, env, p) {
     try { return json(await planejamento(e2, l.cliente || l.titulo || '')); } catch (e) { return json({ quadro: null, erro: e.message }); }
   }
   if (p[1] === 'lote' && p[2] && p[3] === 'fora' && m === 'GET') return json((await todos(env, 'SELECT id FROM itens WHERE lote_id=? AND fora=1', p[2])).map((x) => x.id));
+  if (p[1] === 'quadros' && m === 'GET') { // conferência: cada cliente do interno → quadro do Trello (só leitura)
+    const tz = env.TRELLO_KEY ? null : await trelloSalvo(env), e2 = tz ? { ...env, TRELLO_KEY: tz.key, TRELLO_TOKEN: tz.token } : env;
+    const qs = await quadros(e2), cls = await clientesInterno(env);
+    return json(cls.map((c) => { const e = escolheQuadro(qs, c.nome); return { cliente: c.nome, quadro: e.quadro ? e.quadro.name : null, parecidos: e.quadro ? undefined : (e.quadros || []).slice(0, 4) }; }));
+  }
   if (p[1] === 'fila' && m === 'GET') {
     const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND status IN ('na_fila','preparando','analisando','erro') ORDER BY criado_em"); // 'erro': o Mac guarda o que já fez, para continuar de onde parou
     const cls = ls.length ? await clientesInterno(env) : [];

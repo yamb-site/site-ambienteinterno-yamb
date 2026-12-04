@@ -19,16 +19,31 @@ async function t(env, metodo, caminho, corpo) {
 
 export const trelloLigado = (env) => !!(env.TRELLO_KEY && env.TRELLO_TOKEN);
 
-export async function achaQuadro(env, cliente) {
-  const qs = await t(env, 'GET', '/members/me/boards?filter=open&fields=name,url');
-  const alvo = norm(cliente + ' - YAMB');
-  return qs.find((q) => norm(q.name) === alvo) || qs.find((q) => norm(q.name).startsWith(norm(cliente) + ' ') && norm(q.name).endsWith('yamb')) || null;
+/* Acha o quadro "<CLIENTE> - YAMB" pelo nome do cliente ou do álbum, sem depender de espaço, hífen, maiúscula ou acento:
+   "LITO LAVANDERIA" → "LITO Lavanderia- YAMB"; "03 DEZ - CAE" → "CLÍNICA CAE - YAMB". Empate entre dois quadros → nenhum (melhor perguntar que errar). */
+const GENERICO = new Set(['clinica', 'dra', 'dr', 'colegio', 'centro', 'automotivo', 'lavanderia', 'beauty', 'nutri', 'sorvetes', 'acai', 'dos', 'das', 'de', 'da', 'do', 'e']);
+const palavras = (x) => norm(x).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+const cliDoQuadro = (nome) => palavras(String(nome).replace(/\s*-?\s*yamb\s*$/i, ''));
+export function escolheQuadro(qs, nome) {
+  const yamb = qs.filter((q) => /yamb\s*$/i.test(norm(q.name)));
+  const alvo = palavras(nome), alvoS = alvo.join(' '), tp = new Set(alvo);
+  const exato = yamb.filter((q) => cliDoQuadro(q.name).join(' ') === alvoS);
+  if (exato.length === 1) return { quadro: exato[0] };
+  const cand = yamb.map((q) => {
+    const pw = cliDoQuadro(q.name), inteiro = pw.length && (' ' + alvoS + ' ').includes(' ' + pw.join(' ') + ' ');
+    const pts = pw.filter((w) => w.length >= 3 && !GENERICO.has(w) && tp.has(w)).length;
+    return { q, nota: inteiro ? 100 + pw.length : pts };
+  }).filter((x) => x.nota > 0).sort((a, b) => b.nota - a.nota);
+  if (cand.length && !(cand[1] && cand[1].nota === cand[0].nota)) return { quadro: cand[0].q };
+  return { quadro: null, quadros: (cand.length ? cand.map((x) => x.q) : yamb).map((q) => q.name) };
 }
+export async function quadros(env) { return t(env, 'GET', '/members/me/boards?filter=open&fields=name,url'); }
+export async function achaQuadro(env, cliente) { return escolheQuadro(await quadros(env), cliente).quadro; }
 
 /* envio = { cliente, nome, desc, formato, membros: ["Brisa alves", "Baka Films", "Marcus"], card_trello } */
 export async function enviaCard(env, envio) {
   const q = await achaQuadro(env, envio.cliente);
-  if (!q) throw new Error('Não achei o quadro "' + envio.cliente + ' - YAMB" no Trello.');
+  if (!q) throw new Error('Não achei no Trello um quadro que seja do cliente ' + envio.cliente + ' (o nome do quadro precisa ter o nome do cliente e terminar com "YAMB").');
   const [listas, etiquetas, membros] = await Promise.all([
     t(env, 'GET', `/boards/${q.id}/lists?filter=open&fields=name`),
     t(env, 'GET', `/boards/${q.id}/labels?fields=name,color&limit=100`),
@@ -80,21 +95,9 @@ export async function desfazCard(env, s) {
    assim o Claude não precisa ler o quadro inteiro pelo conector (economiza uso do Claude). */
 const LISTA_FORA = /conclu|postad|publicad|finalizad|arquivad/;
 export async function planejamento(env, titulo) {
-  const qs = await t(env, 'GET', '/members/me/boards?filter=open&fields=name');
-  // acha o quadro pelo nome do álbum: "CASATINI" → "CASATINI - YAMB"; "03 DEZ - CAE" → "CLÍNICA CAE - YAMB"
-  const GENERICO = new Set(['clinica', 'dra', 'dr', 'colegio', 'centro', 'automotivo', 'lavanderia', 'beauty', 'nutri', 'sorvetes', 'acai', 'dos', 'das']);
-  const palavras = (x) => x.replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
-  const tp = new Set(palavras(norm(titulo))), tit = ' ' + [...tp].join(' ') + ' ';
-  const cand = qs.filter((q) => /yamb$/.test(norm(q.name))).map((q) => {
-    const cli = norm(q.name).replace(/\s*-\s*yamb$/, ''), pw = palavras(cli);
-    const inteiro = pw.length && (' ' + palavras(norm(titulo)).join(' ') + ' ').includes(' ' + pw.join(' ') + ' ');
-    const pts = pw.filter((w) => w.length >= 3 && !GENERICO.has(w) && tp.has(w)).length;
-    return { q, nota: inteiro ? 100 + pw.length : pts };
-  }).filter((x) => x.nota > 0).sort((a, b) => b.nota - a.nota);
-  const exato = qs.find((x) => norm(x.name).replace(/\s*-\s*yamb$/, '') === norm(titulo));
-  if (!exato && (!cand.length || (cand[1] && cand[1].nota === cand[0].nota)))
-    return { quadro: null, quadros: (cand.length ? cand : qs.filter((q) => /yamb$/.test(norm(q.name))).map((q) => ({ q }))).map((x) => x.q.name) };
-  const q = exato || cand[0].q;
+  const e = escolheQuadro(await quadros(env), titulo);
+  if (!e.quadro) return { quadro: null, quadros: e.quadros };
+  const q = e.quadro;
   const [listas, membros, cards] = await Promise.all([
     t(env, 'GET', `/boards/${q.id}/lists?filter=open&fields=name`),
     t(env, 'GET', `/boards/${q.id}/members?fields=fullName,username`),
