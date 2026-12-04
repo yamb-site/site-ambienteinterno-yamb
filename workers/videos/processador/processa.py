@@ -156,7 +156,7 @@ def prepara(lote):
     TIPO = {'V': 'video', 'F': 'foto', 'A': 'audio'}
     manifesto = [{'n': x['ordem'], 'id': x['id'], 'tipo': TIPO[x['tipo']], 'nome': x.get('nome'), 'hora': x['hora'], 'dur': x.get('dur'), 'fala': x.get('fala'),
                   'arquivo': None if x['tipo'] == 'A' else ('v%03d.jpg' if x['tipo'] == 'V' else 'f%03d.jpg') % x['ordem']} for x in itens]
-    json.dump({'lote': lid, 'titulo': lote.get('titulo'), 'itens': manifesto}, open(os.path.join(pasta, 'lote.json'), 'w'), ensure_ascii=False, indent=1)
+    json.dump({'lote': lid, 'titulo': lote.get('titulo'), 'cliente': lote.get('cliente'), 'social': lote.get('social'), 'clientes_interno': lote.get('clientes_interno'), 'itens': manifesto}, open(os.path.join(pasta, 'lote.json'), 'w'), ensure_ascii=False, indent=1)
     guarda_planejamento(lid, pasta)
     api('lote/%s/estado' % lid, {'status': 'analisando', 'etapa': 'Esperando o agente assistir', 'feitos': len(videos), 'total': len(videos)})
     print('lote pronto para análise:', pasta, flush=True)

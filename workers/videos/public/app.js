@@ -7,7 +7,8 @@
   const PAPEL = { principal: 'Principal', alternativo: 'Alternativo', apoio: 'Apoio', falso: 'Não entra', foto: 'Foto', audio: 'Áudio' };
   const ORDEM_PAPEL = { principal: 0, alternativo: 1, audio: 2, apoio: 3, foto: 4, falso: 5 };
   const ST = { na_fila: ['Na fila', 'trab'], preparando: ['Baixando e ouvindo', 'trab'], analisando: ['Assistindo', 'trab'], pronto: ['Pronto para conferir', 'ok'], erro: ['Deu erro', 'ruim'] };
-  let eu = null, timer = null;
+  let eu = null, timer = null, clientes = null;
+  const carregaClientes = async () => { if (!clientes) clientes = await api('clientes').catch(() => []); return clientes; };
 
   function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2400); }
   async function api(caminho, op = {}) {
@@ -107,7 +108,7 @@
     $('lotes').innerHTML = ls.length ? ls.map((l) => {
       const st = ST[l.status] || [l.status, ''];
       return `<a class="lote-l" href="#/lote/${l.id}"><div><div class="tit">${esc(l.titulo || 'Álbum sem nome')}</div>
-        <div class="meta">${l.origem === 'drive' ? 'Drive · ' : ''}${l.videos} vídeos · ${l.fotos} fotos${l.audios ? ' · ' + l.audios + ' áudios' : ''} · enviado em ${dataBr(l.criado_em)}</div></div>
+        <div class="meta">${l.cliente ? '<b>' + esc(l.cliente) + '</b> · ' : ''}${l.origem === 'drive' ? 'Drive · ' : ''}${l.videos} vídeos · ${l.fotos} fotos${l.audios ? ' · ' + l.audios + ' áudios' : ''} · enviado em ${dataBr(l.criado_em)}</div></div>
         <div class="dir"><span class="st ${st[1]}">${st[0]}</span>${l.status === 'pronto' ? `<span class="meta">${l.conteudos} conteúdo(s)${l.soltos ? ' · ' + l.soltos + ' sem destino' : ''}</span>` : ''}</div></a>`;
     }).join('') : '<p class="vazio">Nenhum álbum enviado ainda.</p>';
     agenda(() => location.hash === '#/' && ls.some((l) => ST[l.status] && ST[l.status][1] === 'trab') && telaInicio());
@@ -163,7 +164,7 @@
   }
 
   async function telaLote(id) {
-    const d = await api('lotes/' + id);
+    const [d] = await Promise.all([api('lotes/' + id), carregaClientes()]);
     const l = d.lote, st = ST[l.status] || [l.status, ''];
     trilha(`<a href="#/">Álbuns</a><span aria-hidden="true">/</span><b>${esc(l.titulo || 'Álbum')}</b>`);
     const nv = d.itens.filter((x) => x.tipo === 'V').length, nf = d.itens.filter((x) => x.tipo === 'F').length, na = d.itens.length - nv - nf, eDrive = l.origem === 'drive';
@@ -185,7 +186,11 @@
 
     let topo = `<div class="cab"><div><h1>${esc(l.titulo || 'Álbum sem nome')}</h1>
       <div class="meta">${nv} vídeos · ${nf} fotos${na ? ' · ' + na + ' áudios' : ''} · enviado em ${dataBr(l.criado_em)} · <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${eDrive ? 'abrir a pasta do Drive' : 'abrir o álbum'}</a></div></div>
-      <div class="bts"><span class="st ${st[1]}">${st[0]}</span></div></div>`;
+      <div class="bts"><span class="st ${st[1]}">${st[0]}</span></div></div>
+      <div class="cli-lote"><label class="campo">Cliente (do ambiente interno)
+        <select id="selCli"><option value="">${l.cliente ? '' : 'Não reconhecido — escolha'}</option>${clientes.map((c) => `<option${c.nome === l.cliente ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
+        ${(clientes.find((c) => c.nome === l.cliente) || {}).social ? `<span class="mut">Social media: <b>${esc(clientes.find((c) => c.nome === l.cliente).social)}</b></span>` : ''}</div>
+      <datalist id="dlCli">${clientes.map((c) => `<option value="${esc(c.nome)}">`).join('')}</datalist>`;
     if (l.incompleto) topo += `<p class="aviso-fase"><span>Este álbum é grande e o Google mostrou só a primeira parte. Os itens que faltam não entraram.</span></p>`;
     if (st[1] === 'trab') {
       const pc = l.total ? Math.round((l.feitos / l.total) * 100) : 0;
@@ -213,7 +218,7 @@
             <div class="nome-card"><label class="campo">Data<input type="text" class="data" data-campo="data" value="${esc(s.data || '')}" placeholder="DD/MM" maxlength="5" inputmode="numeric"></label>
               <label class="campo">Título<input type="text" data-campo="titulo" value="${esc(s.titulo || '')}"></label></div>
             <div class="${nome ? 'previa' : 'previa vazia'}" aria-live="polite">${nome ? esc(nome) : 'Digite a data para ver o nome do card.'}</div>
-            <div class="dupla"><label class="campo">Cliente<input type="text" data-campo="cliente" value="${esc(s.cliente || '')}"></label>
+            <div class="dupla"><label class="campo">Cliente<input type="text" data-campo="cliente" list="dlCli" value="${esc(s.cliente || '')}"></label>
               <label class="campo">Formato<select data-campo="formato">${['REELS', 'Post único', 'STORY', 'FEED'].map((f) => `<option${f === fmt ? ' selected' : ''}>${f}</option>`).join('')}</select></label>
               <label class="campo">Social media<input type="text" data-campo="social" value="${esc(s.social || '')}" placeholder="Ex.: Brisa alves"></label></div>
             <div><div class="dir-tit" style="margin-bottom:6px">Membros</div><div class="membros">${mem.map((n) => `<span class="membro"><i>${esc(n.slice(0, 1))}</i>${esc(n)}</span>`).join('') || '<span class="mut">—</span>'}</div></div>
@@ -291,6 +296,7 @@
       art.querySelectorAll('[data-copiar]').forEach((b) => (b.onclick = () => copiar(b.dataset.copiar === 'nome' ? nomeCard(s) : descricao(its))));
     });
     const bn = $('btNovoSug'); if (bn) bn.onclick = async () => { const t = prompt('Título do novo conteúdo:'); if (!t) return; try { await api('sugestoes', { method: 'POST', body: { lote_id: l.id, titulo: t } }); recarrega(); } catch (e) { toast(e.message); } };
+    $('selCli').onchange = async (e) => { if (!e.target.value) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'cliente', cliente: e.target.value } }); toast('Cliente definido'); recarrega(); } catch (er) { toast(er.message); } };
     const bdl = $('btDesfazLote'); if (bdl) bdl.onclick = async () => {
       const n = d.sugestoes.filter((s) => s.status === 'enviada').length;
       if (!confirm(`Desfazer os ${n} envio(s) deste álbum? Cards criados serão arquivados no Trello; cards do planejamento voltam ao que eram.`)) return;

@@ -15,8 +15,9 @@ Você é o agente que **assiste** os vídeos de uma gravação da YAMB e separa 
    Só trabalhe nos lotes com status `analisando`. Os outros ainda estão sendo baixados pelo processador.
 2. Abra `~/.yamb-videos/lotes/<lote>/lote.json`. Cada item tem um número `n`, o tipo (`video`, `foto` ou `audio`), o nome do arquivo (pastas do Drive), a hora, a duração e a fala transcrita. Itens `audio` são o som gravado à parte (microfone de lapela, por exemplo): não têm imagem, só a fala; o nome do arquivo costuma dizer quem fala e o assunto. Nas pastas do Drive a hora é a do envio do arquivo, não necessariamente a da gravação. A transcrição erra nomes de marcas. Por exemplo, "Kajten" e "Casting" são "Karsten".
 3. **Assista:** abra (Read) cada `v###.jpg`. Vídeos de câmera gravados em pé podem aparecer deitados nos quadros: leia virando a cabeça, não é erro. São 8 quadros espalhados do vídeo, com o número no canto. Abra também as folhas `fotos-*.jpg`, e as fotos soltas `f###.jpg` quando precisar de detalhe.
-4. **Planejamento:** abra `planejamento.json` na pasta do lote. O site já buscou no Trello o quadro do cliente (`quadro`), os membros e os cards em aberto (nome, lista, data de entrega, etiquetas, membros, roteiro, e `ja_tem_link` quando o card já recebeu material). Procure cards cujo roteiro ou título bata com o que foi gravado. **Na maioria das vezes não há planejamento:** sem card que bata, `card_trello` fica vazio e o conteúdo vira card novo — isso é normal, não force. Para o social media do cliente, veja `membros_frequentes` (quem mais aparece nos cards dele, tirando Baka Films, Marcus e a direção; ex.: "Brisa alves"). **Não use o conector do Trello** — só se o arquivo não existir ou vier com `quadro` vazio (aí leia o quadro "<CLIENTE> - YAMB", só leitura, e diga isso no resumo). O nome do álbum ou da pasta costuma ter o cliente (ex.: "03 DEZ - CAE" é a CAE, gravada em 03/12).
-5. **Agrupe:**
+4. **Cliente:** o `lote.json` traz `cliente` (reconhecido pela lista de clientes do ambiente interno), `social` (o social media dele no interno) e `clientes_interno` (todos os clientes). Use sempre o nome **exatamente** como está em `clientes_interno` (ex.: "CLÍNICA CAE", não "CAE"). Se `cliente` vier vazio ou o que se vê/ouve mostrar outro cliente, escolha da lista; se não der para saber, deixe vazio e explique no `motivo`. No campo `social`, use o `social` do lote.
+5. **Planejamento:** abra `planejamento.json` na pasta do lote. O site já buscou no Trello o quadro do cliente (`quadro`), os membros e os cards em aberto (nome, lista, data de entrega, etiquetas, membros, roteiro, e `ja_tem_link` quando o card já recebeu material). Procure cards cujo roteiro ou título bata com o que foi gravado. **Na maioria das vezes não há planejamento:** sem card que bata, `card_trello` fica vazio e o conteúdo vira card novo — isso é normal, não force. Para o social media do cliente, veja `membros_frequentes` (quem mais aparece nos cards dele, tirando Baka Films, Marcus e a direção; ex.: "Brisa alves"). **Não use o conector do Trello** — só se o arquivo não existir ou vier com `quadro` vazio (aí leia o quadro "<CLIENTE> - YAMB", só leitura, e diga isso no resumo). O nome do álbum ou da pasta costuma ter o cliente (ex.: "03 DEZ - CAE" é a CAE, gravada em 03/12).
+6. **Agrupe:**
    - Cada conteúdo é um card.
    - Para cada vídeo, escolha um papel:
      - `principal`: o take mais completo e limpo.
@@ -26,12 +27,12 @@ Você é o agente que **assiste** os vídeos de uma gravação da YAMB e separa 
      - `audio`: para itens do tipo `audio`, o som gravado à parte que acompanha o vídeo.
    - **Áudio gravado à parte (ex.: pasta da CAE): sincronize.** Cada `audio` vai no MESMO conteúdo do vídeo que tem a mesma fala. Compare a transcrição do áudio com a fala dos vídeos (o som da câmera é mais fraco, mas as frases batem) e com o nome do arquivo (ex.: "P300 - INGRID" = vídeo da Ingrid falando do P300). Áudio nunca vira conteúdo sozinho; se não achar o vídeo, mande para `sem` dizendo de que fala ele trata.
    - As fotos vão junto do vídeo correspondente, com papel `foto`. Elas são do mesmo produto ou cena e foram tiradas perto da mesma hora.
-6. **Certeza** de cada conteúdo:
+7. **Certeza** de cada conteúdo:
    - `alta` quando a fala ou a imagem deixa claro o que é.
    - `media` quando é provável.
    - `baixa` quando é um palpite. Se for palpite, prefira mandar para `sem`.
    Explique o porquê em `motivo`, em uma ou duas frases simples.
-7. Escreva o resultado em um arquivo JSON, no scratchpad, neste formato:
+8. Escreva o resultado em um arquivo JSON, no scratchpad, neste formato:
    ```json
    {"sugestoes": [{"titulo": "TOALHA SEMPRE LIMPA", "cliente": "CASATINI", "formato": "REELS", "social": "Brisa alves",
                     "certeza": "alta", "motivo": "...", "card_trello": "03/12 QUI- TOALHA SEMPRE LIMPA (ou vazio se não houver)",
@@ -39,5 +40,5 @@ Você é o agente que **assiste** os vídeos de uma gravação da YAMB e separa 
     "sem": [{"n": 24, "descricao": "entrada da loja com a roleta; não sei a que conteúdo pertence"}]}
    ```
    O `formato` é `REELS` quando há vídeo. Quando só há fotos, é `Post único` para uma foto e `FEED` para várias.
-8. Entregue: `~/.yamb-videos/venv/bin/python entrega.py <lote> <arquivo.json>`. O script confere se nenhum item ficou repetido ou de fora, manda para o site e apaga a pasta de trabalho.
-9. Avise em uma frase quantos conteúdos saíram e quantos itens ficaram em "precisa de vocês".
+9. Entregue: `~/.yamb-videos/venv/bin/python entrega.py <lote> <arquivo.json>`. O script confere se nenhum item ficou repetido ou de fora, manda para o site e apaga a pasta de trabalho.
+10. Avise em uma frase quantos conteúdos saíram e quantos itens ficaram em "precisa de vocês".

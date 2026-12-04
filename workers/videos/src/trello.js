@@ -81,9 +81,10 @@ export async function planejamento(env, titulo) {
     const pts = pw.filter((w) => w.length >= 3 && !GENERICO.has(w) && tp.has(w)).length;
     return { q, nota: inteiro ? 100 + pw.length : pts };
   }).filter((x) => x.nota > 0).sort((a, b) => b.nota - a.nota);
-  if (!cand.length || (cand[1] && cand[1].nota === cand[0].nota))
+  const exato = qs.find((x) => norm(x.name).replace(/\s*-\s*yamb$/, '') === norm(titulo));
+  if (!exato && (!cand.length || (cand[1] && cand[1].nota === cand[0].nota)))
     return { quadro: null, quadros: (cand.length ? cand : qs.filter((q) => /yamb$/.test(norm(q.name))).map((q) => ({ q }))).map((x) => x.q.name) };
-  const q = cand[0].q;
+  const q = exato || cand[0].q;
   const [listas, membros, cards] = await Promise.all([
     t(env, 'GET', `/boards/${q.id}/lists?filter=open&fields=name`),
     t(env, 'GET', `/boards/${q.id}/members?fields=fullName,username`),

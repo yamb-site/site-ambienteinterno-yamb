@@ -55,6 +55,34 @@ async function trelloConta(key, token) { // confere a chave e o token antes de g
   return r.ok ? r.json() : null;
 }
 
+/* ---------- clientes do ambiente interno (planilha do interno, só leitura; guardado 1 h) ---------- */
+const INTERNO = 'https://script.google.com/macros/s/AKfycbyPxkrBAfkxtYeqvce4heiS6zqFl6J702Ab_qR2k3EdYooglJ9ZInXmlY4Md2K4JJXi/exec';
+const normN = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const GENERICO = new Set(['clinica', 'dra', 'dr', 'colegio', 'centro', 'automotivo', 'lavanderia', 'beauty', 'nutri', 'sorvetes', 'acai', 'dos', 'das', 'shop', 'sex']);
+const palavras = (t) => normN(t).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+/* acha na lista o nome que aparece no texto: "03 DEZ - CAE" → "CLÍNICA CAE"; empate ou nada → null */
+function casaNome(nomes, texto) {
+  const tw = palavras(texto), tp = new Set(tw), tj = ' ' + tw.join(' ') + ' ';
+  const c = nomes.map((n) => { const pw = palavras(n); return { n, nota: pw.length && tj.includes(' ' + pw.join(' ') + ' ') ? 100 + pw.length : pw.filter((w) => w.length >= 3 && !GENERICO.has(w) && tp.has(w)).length }; })
+    .filter((x) => x.nota > 0).sort((a, b) => b.nota - a.nota);
+  return c.length && !(c[1] && c[1].nota === c[0].nota) ? c[0].n : null;
+}
+async function clientesInterno(env) {
+  const r = await um(env, "SELECT valor, atualizado_em FROM config WHERE chave='clientes'").catch(() => null);
+  if (r && r.valor && agora() - r.atualizado_em < 3600e3) return JSON.parse(r.valor);
+  try {
+    const x = await (await fetch(INTERNO + '?t=' + agora(), { redirect: 'follow' })).json();
+    const d = typeof x.data === 'string' ? JSON.parse(x.data) : x.data || x;
+    const soc = {}; (d.items || []).forEach((i) => { const c = String(i.cliente || '').toUpperCase(); if (i.social) { soc[c] = soc[c] || {}; soc[c][i.social] = (soc[c][i.social] || 0) + 1; } });
+    const lista = [...new Set((d.planos || []).map((p0) => String(p0.cliente || '').trim().toUpperCase()).filter(Boolean))].sort().map((nome) => {
+      const k = Object.entries(soc[nome] || {}).sort((a, b) => b[1] - a[1])[0];
+      return { nome, social: k ? (EQUIPE[k[0]] ? EQUIPE[k[0]].nome : k[0]) : null };
+    });
+    if (lista.length) await roda(env, "INSERT INTO config (chave, valor, atualizado_em, atualizado_por) VALUES ('clientes', ?, ?, 'sistema') ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor, atualizado_em=excluded.atualizado_em", JSON.stringify(lista), agora());
+    return lista;
+  } catch (e) { return r && r.valor ? JSON.parse(r.valor) : []; }
+}
+
 /* ---------- Google Fotos: leitura do álbum compartilhado (só leitura, sem login) ---------- */
 function linkValido(u) {
   try { const x = new URL(u); return x.protocol === 'https:' && (x.hostname === 'photos.app.goo.gl' || (x.hostname === 'photos.google.com' && x.pathname.startsWith('/share/'))); } catch (e) { return false; }
@@ -153,8 +181,9 @@ async function novoLote(env, url0, quem) {
   const ja = await um(env, 'SELECT id FROM lotes WHERE album_id=? AND arquivado=0', al.albumId);
   if (ja) return { id: ja.id, ja_existia: true };
   const id = novoId(), t = agora();
-  const st = [env.DB.prepare('INSERT INTO lotes (id, album_id, chave, url, titulo, criado_por, criado_em, total, incompleto, atualizado_em, origem) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(id, al.albumId, al.chave, url0, txt(al.titulo, 200), quem, t, al.itens.filter((x) => x.tipo !== 'F').length, al.incompleto ? 1 : 0, t, al.origem || 'fotos'),
+  const cliente = casaNome((await clientesInterno(env)).map((c) => c.nome), al.titulo || '');
+  const st = [env.DB.prepare('INSERT INTO lotes (id, album_id, chave, url, titulo, criado_por, criado_em, total, incompleto, atualizado_em, origem, cliente) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(id, al.albumId, al.chave, url0, txt(al.titulo, 200), quem, t, al.itens.filter((x) => x.tipo !== 'F').length, al.incompleto ? 1 : 0, t, al.origem || 'fotos', cliente),
     hist(env, id, quem, 'enviou o álbum (' + al.itens.length + ' itens)')];
   al.itens.forEach((x) => st.push(env.DB.prepare('INSERT INTO itens (id, lote_id, ordem, tipo, em, hora, dur, base, larg, alt, nome) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
     .bind(x.id, id, x.ordem, x.tipo, x.em, x.hora, x.dur, x.base, x.larg || null, x.alt || null, x.nome ? txt(x.nome, 200) : null)));
@@ -167,14 +196,16 @@ async function proc(req, env, p) {
   if (!env.PROC_TOKEN || req.headers.get('authorization') !== 'Bearer ' + env.PROC_TOKEN) return erro('sem acesso', 403);
   const m = req.method, corpo = m === 'POST' ? await req.json().catch(() => ({})) : null;
   if (p[1] === 'lote' && p[2] && p[3] === 'planejamento' && m === 'GET') { // cards do cliente no Trello, para o agente (só leitura)
-    const l = await um(env, 'SELECT titulo FROM lotes WHERE id=?', p[2]); if (!l) return erro('lote não encontrado', 404);
+    const l = await um(env, 'SELECT titulo, cliente FROM lotes WHERE id=?', p[2]); if (!l) return erro('lote não encontrado', 404);
     const tz = env.TRELLO_KEY ? null : await trelloSalvo(env);
     const e2 = tz ? { ...env, TRELLO_KEY: tz.key, TRELLO_TOKEN: tz.token } : env;
     if (!trelloLigado(e2)) return json({ quadro: null, erro: 'Trello não conectado' });
-    try { return json(await planejamento(e2, l.titulo || '')); } catch (e) { return json({ quadro: null, erro: e.message }); }
+    try { return json(await planejamento(e2, l.cliente || l.titulo || '')); } catch (e) { return json({ quadro: null, erro: e.message }); }
   }
   if (p[1] === 'fila' && m === 'GET') {
     const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND status IN ('na_fila','preparando','analisando') ORDER BY criado_em");
+    const cls = ls.length ? await clientesInterno(env) : [];
+    ls.forEach((l) => { const c = cls.find((x) => x.nome === l.cliente); l.social = c ? c.social : null; l.clientes_interno = cls.map((x) => x.nome); });
     const out = [];
     for (const l of ls) out.push({ ...l, itens: (await todos(env, 'SELECT id, ordem, tipo, hora, dur, base, fala, nome FROM itens WHERE lote_id=? ORDER BY ordem', l.id)).map((x) => ({ ...x, link: linkItem(l, x.id), baixar: baixarItem(l, x) })) });
     return json(out);
@@ -203,7 +234,7 @@ async function proc(req, env, p) {
     sug.forEach((s, k) => {
       const sid = novoId();
       st.push(env.DB.prepare('INSERT INTO sugestoes (id, lote_id, ordem, cliente, titulo, formato, social, certeza, motivo, card_trello, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-        .bind(sid, l.id, k + 1, txt(s.cliente, 80).toUpperCase() || null, txt(s.titulo, 160).toUpperCase(), FORMATOS.includes(s.formato) ? s.formato : null, txt(s.social, 80) || null,
+        .bind(sid, l.id, k + 1, txt(s.cliente, 80).toUpperCase() || l.cliente || null, txt(s.titulo, 160).toUpperCase(), FORMATOS.includes(s.formato) ? s.formato : null, txt(s.social, 80) || null,
           ['alta', 'media', 'baixa'].includes(s.certeza) ? s.certeza : 'media', txt(s.motivo, 1500), txt(s.card_trello, 300) || null, agora()));
       (Array.isArray(s.itens) ? s.itens : []).filter((x) => ids.has(x.id)).forEach((x) => st.push(env.DB.prepare('UPDATE itens SET sugestao_id=?, papel=?, descricao=? WHERE lote_id=? AND id=?')
         .bind(sid, PAPEIS.includes(x.papel) ? x.papel : 'apoio', txt(x.descricao, 400) || null, l.id, x.id)));
@@ -265,10 +296,17 @@ async function api(req, env, url) {
       (SELECT count(*) FROM sugestoes s WHERE s.lote_id=l.id) AS conteudos, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.sugestao_id IS NULL) AS soltos
       FROM lotes l WHERE l.arquivado=0 ORDER BY l.criado_em DESC LIMIT 100`));
   }
+  if (p[0] === 'clientes' && m === 'GET') return json(await clientesInterno(env));
   if (p[0] === 'lotes' && !p[1] && m === 'POST') { const r = await novoLote(env, txt(corpo.url, 500), quem); return r.erro ? erro(r.erro) : json(r); }
   if (p[0] === 'lotes' && p[1] && !p[2] && m === 'GET') { const d = await loteCompleto(env, p[1]); return d ? json(d) : erro('Lote não encontrado.', 404); }
   if (p[0] === 'lotes' && p[1] && !p[2] && m === 'PATCH') {
     const l = await um(env, 'SELECT * FROM lotes WHERE id=?', p[1]); if (!l) return erro('Lote não encontrado.', 404);
+    if (corpo.acao === 'cliente') { // troca o cliente do álbum (e dos conteúdos que ainda não foram ao Trello)
+      const c = txt(corpo.cliente, 80).toUpperCase(); if (!(await clientesInterno(env)).some((x) => x.nome === c)) return erro('Escolha um cliente da lista do interno.');
+      await env.DB.batch([env.DB.prepare('UPDATE lotes SET cliente=?, atualizado_em=? WHERE id=?').bind(c, agora(), l.id),
+        env.DB.prepare("UPDATE sugestoes SET cliente=? WHERE lote_id=? AND status NOT IN ('enviada','enviando') AND (cliente IS NULL OR cliente=?)").bind(c, l.id, l.cliente || ''), hist(env, l.id, quem, 'definiu o cliente: ' + c)]);
+      return json({ ok: true });
+    }
     if (corpo.acao === 'arquivar') { await env.DB.batch([env.DB.prepare('UPDATE lotes SET arquivado=1, atualizado_em=? WHERE id=?').bind(agora(), l.id), hist(env, l.id, quem, 'arquivou o lote')]); return json({ ok: true }); }
     if (corpo.acao === 'refazer' && (await um(env, "SELECT id FROM sugestoes WHERE lote_id=? AND status='enviada'", l.id))) return erro('Há cards deste álbum no Trello. Desfaça o envio antes de mandar o agente assistir de novo.');
     if (corpo.acao === 'refazer') { // manda o agente assistir de novo (apaga as sugestões, mantém as falas já transcritas)
