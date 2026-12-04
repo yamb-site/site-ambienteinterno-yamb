@@ -131,3 +131,11 @@ input:focus,select:focus{border-color:var(--gold);outline:none}
 
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);opacity:0;pointer-events:none;padding:10px 16px;border-radius:12px;background:var(--bone);color:#1a120b;font-weight:600;font-size:13px;transition:.2s;z-index:50}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+.trello-ok{margin:0 0 18px;font-size:13px;color:var(--ok);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.trello-con{margin:0 0 20px;padding:14px 16px;border:1px solid var(--linha2);border-radius:14px;background:var(--sup)}
+.trello-con summary{cursor:pointer;font-weight:600;color:var(--bone)}
+.trello-con .passos{margin:10px 0;padding-left:20px;font-size:13px;color:var(--ink);display:grid;gap:4px}
+.trello-con a{color:var(--gold2)}
+.trello-form{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;margin:6px 0 8px}
+.trello-form .erro{grid-column:1/-1}

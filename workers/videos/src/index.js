@@ -40,6 +40,21 @@ const todos = async (env, sql, ...p) => (await env.DB.prepare(sql).bind(...p).al
 const roda = (env, sql, ...p) => env.DB.prepare(sql).bind(...p).run();
 const hist = (env, lote, quem, acao) => env.DB.prepare('INSERT INTO historico (lote_id, quem, acao, em) VALUES (?,?,?,?)').bind(lote, quem, acao, agora());
 
+/* ---------- conexão com o Trello colada no site (fica cifrada no D1; nunca volta para a tela) ---------- */
+const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))), deB64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+const chaveCifra = async (env) => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', enc.encode(env.SESSAO_SEGREDO + '|trello')), 'AES-GCM', false, ['encrypt', 'decrypt']);
+async function cifra(env, txt0) { const iv = crypto.getRandomValues(new Uint8Array(12)), ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await chaveCifra(env), enc.encode(txt0)); return b64(iv) + '.' + b64(ct); }
+async function decifra(env, v) { const [iv, ct] = v.split('.'); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deB64(iv) }, await chaveCifra(env), deB64(ct))); }
+async function trelloSalvo(env) {
+  const r = await um(env, "SELECT valor, atualizado_por FROM config WHERE chave='trello'").catch(() => null);
+  if (!r || !r.valor) return null;
+  try { return { ...JSON.parse(await decifra(env, r.valor)), por: r.atualizado_por }; } catch (e) { return null; }
+}
+async function trelloConta(key, token) { // confere a chave e o token antes de guardar
+  const r = await fetch(`https://api.trello.com/1/members/me?fields=username,fullName&key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`);
+  return r.ok ? r.json() : null;
+}
+
 /* ---------- Google Fotos: leitura do álbum compartilhado (só leitura, sem login) ---------- */
 function linkValido(u) {
   try { const x = new URL(u); return x.protocol === 'https:' && (x.hostname === 'photos.app.goo.gl' || (x.hostname === 'photos.google.com' && x.pathname.startsWith('/share/'))); } catch (e) { return false; }
@@ -222,7 +237,21 @@ async function api(req, env, url) {
   if (m !== 'GET' && req.headers.get('x-v') !== '1') return erro('pedido recusado', 403);
   const corpo = m === 'POST' || m === 'PATCH' ? await req.json().catch(() => ({})) : null;
 
-  if (p[0] === 'eu') return json({ quem, nome: EQUIPE[quem].nome, foto: EQUIPE[quem].foto, trello: trelloLigado(env) });
+  const tz = env.TRELLO_KEY ? null : await trelloSalvo(env);
+  if (tz) env = { ...env, TRELLO_KEY: tz.key, TRELLO_TOKEN: tz.token };
+  if (p[0] === 'eu') return json({ quem, nome: EQUIPE[quem].nome, foto: EQUIPE[quem].foto, trello: trelloLigado(env), trello_conta: tz ? tz.conta : null, trello_fixo: !tz && trelloLigado(env) });
+  if (p[0] === 'trello' && m === 'POST') { // colar a chave e o token do Trello pelo site
+    const key = txt(corpo.key, 100), token = txt(corpo.token, 300);
+    if (!/^[0-9a-f]{32}$/i.test(key)) return erro('A chave de API do Trello tem 32 letras e números. Confira se copiou a "Chave de API" (não o "Segredo").');
+    if (!/^[A-Za-z0-9]{40,}$/.test(token)) return erro('O token parece incompleto. Copie o token inteiro que o Trello mostrou depois de clicar em Permitir.');
+    const c = await trelloConta(key, token);
+    if (!c) return erro('O Trello não aceitou essa chave com esse token. Gere o token de novo com o botão "Gerar token" e cole aqui.');
+    const conta = c.fullName ? c.fullName + ' (@' + c.username + ')' : '@' + c.username;
+    await env.DB.batch([env.DB.prepare("INSERT INTO config (chave, valor, atualizado_em, atualizado_por) VALUES ('trello', ?, ?, ?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor, atualizado_em=excluded.atualizado_em, atualizado_por=excluded.atualizado_por")
+      .bind(await cifra(env, JSON.stringify({ key, token, conta })), agora(), quem)]);
+    return json({ ok: true, conta });
+  }
+  if (p[0] === 'trello' && m === 'DELETE') { await roda(env, "DELETE FROM config WHERE chave='trello'"); return json({ ok: true }); }
 
   if (p[0] === 'lotes' && !p[1] && m === 'GET') {
     return json(await todos(env, `SELECT l.*, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='V') AS videos, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='A') AS audios, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='F') AS fotos,

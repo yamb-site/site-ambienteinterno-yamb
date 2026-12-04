@@ -95,7 +95,9 @@
         <p class="erro" id="nErr" role="alert"></p>
       </form>
       ${faseAviso()}
+      ${blocoTrello()}
       <h2 style="margin-bottom:10px">Enviados</h2><div class="lotes" id="lotes"><p class="mut">Carregando…</p></div>`;
+    ligaTrello();
     $('fNovo').onsubmit = async (e) => {
       e.preventDefault(); $('nErr').textContent = ''; $('nBt').disabled = true; $('nBt').textContent = 'Lendo o link…';
       try { const r = await api('lotes', { method: 'POST', body: { url: $('nUrl').value.trim() } }); if (r.ja_existia) toast('Esse álbum já foi enviado'); location.hash = '#/lote/' + r.id; }
@@ -113,6 +115,38 @@
   const faseAviso = () => `<p class="aviso-fase"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
     <span>${eu && eu.trello ? '<b>Confira antes de aprovar:</b> só vai para o Trello o que vocês aprovarem, e cada envio pode ser desfeito. Nada muda no Google Fotos nem no Drive.'
       : '<b>O Trello ainda não está conectado:</b> por enquanto nada é enviado. Confira, ajuste e use <b>Copiar</b> para colar no card.'}</span></p>`;
+
+  /* conexão com o Trello: colar a chave e o token aqui mesmo (ficam guardados cifrados no servidor) */
+  function blocoTrello() {
+    if (eu.trello) return `<p class="trello-ok">Trello conectado${eu.trello_conta ? ' como <b>' + esc(eu.trello_conta) + '</b>' : ''}.${eu.trello_fixo ? '' : ' <button class="bt pq" id="tDesl">Desconectar</button>'}</p>`;
+    return `<details class="trello-con" open><summary>Conectar o Trello</summary>
+      <ol class="passos">
+        <li>Abra a <a href="https://trello.com/power-ups/admin" target="_blank" rel="noopener noreferrer">página de apps do Trello</a> → <b>Vídeos YAMB</b> → <b>Autenticação do Trello</b> e copie a <b>Chave de API</b>.</li>
+        <li>Cole a chave abaixo e clique em <b>Gerar token</b>. No Trello, clique em <b>Permitir</b> e copie o token que aparecer.</li>
+        <li>Cole o token e clique em <b>Conectar</b>.</li></ol>
+      <form id="fTrello" class="trello-form" novalidate>
+        <label class="campo">Chave de API<input type="password" id="tKey" autocomplete="off" spellcheck="false" placeholder="32 letras e números"></label>
+        <button class="bt" type="button" id="tGera">Gerar token</button>
+        <label class="campo">Token<input type="password" id="tTok" autocomplete="off" spellcheck="false" placeholder="Começa com ATTA…"></label>
+        <button class="bt pri" type="submit" id="tBt">Conectar</button>
+        <p class="erro" id="tErr" role="alert"></p></form>
+      <p class="mut" style="font-size:12px;margin:0">A chave e o token ficam guardados cifrados no servidor e não aparecem de novo na tela.</p></details>`;
+  }
+  function ligaTrello() {
+    const d = $('tDesl'); if (d) d.onclick = async () => { if (!confirm('Desconectar o Trello? O botão de enviar fica desligado até conectar de novo.')) return; try { await api('trello', { method: 'DELETE' }); eu = await api('eu'); telaInicio(); } catch (e) { toast(e.message); } };
+    const f = $('fTrello'); if (!f) return;
+    $('tGera').onclick = () => {
+      const k = $('tKey').value.trim();
+      if (!/^[0-9a-f]{32}$/i.test(k)) { $('tErr').textContent = 'Cole primeiro a Chave de API (32 letras e números).'; $('tKey').focus(); return; }
+      $('tErr').textContent = '';
+      open('https://trello.com/1/authorize?expiration=never&scope=read,write&response_type=token&name=' + encodeURIComponent('Vídeos YAMB') + '&key=' + k, '_blank', 'noopener');
+    };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); $('tErr').textContent = ''; $('tBt').disabled = true; $('tBt').textContent = 'Conferindo…';
+      try { const r = await api('trello', { method: 'POST', body: { key: $('tKey').value.trim(), token: $('tTok').value.trim() } }); eu = await api('eu'); toast('Trello conectado: ' + r.conta); telaInicio(); }
+      catch (er) { $('tErr').textContent = er.message; $('tBt').disabled = false; $('tBt').textContent = 'Conectar'; }
+    };
+  }
 
   function agenda(fn) { clearTimeout(timer); timer = setTimeout(fn, 15000); }
 
