@@ -150,3 +150,5 @@ input:focus,select:focus{border-color:var(--gold);outline:none}
 .item.fora .thumb{opacity:.35;filter:grayscale(1)}
 .fora-lista{margin:18px 0}.fora-lista summary{cursor:pointer;color:var(--mut);font-size:13px;margin-bottom:10px}
 #nCli{max-width:360px}
+.procura{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.procura-res{flex-basis:100%;display:flex;flex-direction:column;gap:8px}
+.procura-lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.procura-lista li{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;padding:6px 10px;border:1px solid var(--linha);border-radius:10px}

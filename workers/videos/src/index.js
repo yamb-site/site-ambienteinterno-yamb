@@ -192,6 +192,8 @@ async function novoLote(env, url0, quem, cliEscolhido) {
   return { id };
 }
 
+const PALAVRA_VAZIA = new Set(['para', 'como', 'mais', 'esse', 'essa', 'isso', 'aqui', 'voce', 'voces', 'gente', 'entao', 'porque', 'quando', 'muito', 'muita', 'tambem', 'ainda', 'agora', 'depois', 'sobre', 'pela', 'pelo', 'nossa', 'nosso', 'seus', 'suas', 'esta', 'estao', 'link', 'editar', 'video', 'reels', 'post', 'story', 'feed', 'card', 'roteiro', 'legenda', 'cliente', 'yamb']);
+
 /* ---------- processador (Mac) e analista (Claude): só com o PROC_TOKEN ---------- */
 async function proc(req, env, p) {
   if (!env.PROC_TOKEN || req.headers.get('authorization') !== 'Bearer ' + env.PROC_TOKEN) return erro('sem acesso', 403);
@@ -324,9 +326,32 @@ async function api(req, env, url) {
     return erro('Ação desconhecida.');
   }
 
+  /* Procurar de novo no planejamento (cada conteúdo): cards em aberto do quadro do cliente, os mais parecidos primeiro.
+     Sem Claude: compara as palavras do título, do resumo e das falas com o nome e o roteiro de cada card. */
+  if (p[0] === 'sugestoes' && p[1] && p[2] === 'procurar' && m === 'GET') {
+    const s = await um(env, 'SELECT * FROM sugestoes WHERE id=?', p[1]); if (!s) return erro('Conteúdo não encontrado.', 404);
+    if (!trelloLigado(env)) return erro('O Trello ainda não está conectado ao site.');
+    const l = await um(env, 'SELECT * FROM lotes WHERE id=?', s.lote_id);
+    const pl = await planejamento(env, s.cliente || l.cliente || l.titulo);
+    if (!pl.quadro) return json({ quadro: null, quadros: pl.quadros || [] });
+    const falas = (await todos(env, 'SELECT fala FROM itens WHERE sugestao_id=? AND fora=0', s.id)).map((x) => x.fala || '').join(' ');
+    const ws = (x) => new Set(String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !PALAVRA_VAZIA.has(w)));
+    const tit = ws(s.titulo), tudo = ws([s.titulo, s.resumo, falas].join(' '));
+    const cards = pl.cards.map((c) => {
+      const nome = ws((partesCard(c.nome) || { titulo: c.nome }).titulo), rot = ws(c.roteiro);
+      let nota = 0;
+      nome.forEach((w) => { if (tit.has(w)) nota += 3; else if (tudo.has(w)) nota += 2; });
+      rot.forEach((w) => { if (tudo.has(w)) nota += 1; });
+      return { nome: c.nome, lista: c.lista, entrega: c.entrega, ja_tem_link: c.ja_tem_link, nota };
+    }).sort((a, b) => b.nota - a.nota || String(a.nome).localeCompare(String(b.nome)));
+    return json({ quadro: pl.quadro, cards });
+  }
   if (p[0] === 'sugestoes' && p[1] && m === 'PATCH') {
     const s = await um(env, 'SELECT * FROM sugestoes WHERE id=?', p[1]); if (!s) return erro('Conteúdo não encontrado.', 404);
     if (['enviada', 'enviando'].includes(s.status)) return erro('Este card já está no Trello. Use "Desfazer envio" antes de mudar.');
+    // escolheu um card do planejamento: a data e o título vêm dele (dá para trocar depois)
+    const ct = 'card_trello' in corpo ? txt(corpo.card_trello, 300) || null : s.card_trello, pc = ct !== s.card_trello ? partesCard(ct) : null;
+    if (pc) { if (!('data' in corpo)) corpo.data = pc.data; if (!('titulo' in corpo)) corpo.titulo = pc.titulo; }
     const d = 'data' in corpo ? txt(corpo.data, 5) : s.data;
     if (d && !/^\d{2}\/\d{2}$/.test(d)) return erro('Data no formato DD/MM.');
     const n = {
@@ -337,11 +362,12 @@ async function api(req, env, url) {
       resumo: 'resumo' in corpo ? txt(corpo.resumo, 1200) || null : s.resumo,
       status: 'status' in corpo ? (['sugerida', 'descartada'].includes(corpo.status) ? corpo.status : s.status) : s.status,
       data: d || null,
+      card_trello: ct,
     };
     const mud = Object.keys(n).filter((k) => n[k] !== s[k]);
     if (!mud.length) return json({ ok: true });
-    await env.DB.batch([env.DB.prepare('UPDATE sugestoes SET titulo=?, cliente=?, formato=?, social=?, status=?, data=?, resumo=?, atualizado_em=?, atualizado_por=? WHERE id=?')
-      .bind(n.titulo, n.cliente, n.formato, n.social, n.status, n.data, n.resumo, agora(), quem, s.id),
+    await env.DB.batch([env.DB.prepare('UPDATE sugestoes SET titulo=?, cliente=?, formato=?, social=?, status=?, data=?, resumo=?, card_trello=?, atualizado_em=?, atualizado_por=? WHERE id=?')
+      .bind(n.titulo, n.cliente, n.formato, n.social, n.status, n.data, n.resumo, n.card_trello, agora(), quem, s.id),
       hist(env, s.lote_id, quem, (n.status !== s.status ? (n.status === 'aprovada' ? 'aprovou' : n.status === 'descartada' ? 'descartou' : 'reabriu') : 'mudou ' + mud.join(', ') + ' de') + ' "' + (n.titulo || 'sem título') + '"')]);
     return json({ ok: true });
   }

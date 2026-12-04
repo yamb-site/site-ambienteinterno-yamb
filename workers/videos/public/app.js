@@ -232,6 +232,7 @@
             <label class="campo">Resumo do vídeo (vai na descrição do card)<textarea data-campo="resumo" rows="3" placeholder="Do que trata o vídeo, quem aparece, a mensagem principal.">${esc(s.resumo || '')}</textarea></label>
             ${s.motivo ? `<p class="motivo"><b>Por quê:</b> ${esc(s.motivo)}</p>` : ''}
             ${s.card_trello ? `<p class="trello">Corresponde ao card do planejamento: <b>${esc(s.card_trello)}</b>. É o mesmo conteúdo: se trocar a data, o mesmo card é renomeado (não cria outro).</p>` : '<p class="trello">Sem card no planejamento: vira card novo.</p>'}
+            ${trava(s) ? '' : `<div class="procura"><button class="bt pq" data-procurar>${s.card_trello ? 'Trocar o card do planejamento' : 'Procurar de novo no planejamento'}</button>${s.card_trello ? ' <button class="bt pq" data-card="">Não é este (card novo)</button>' : ''}<div class="procura-res" aria-live="polite"></div></div>`}
             <div class="itens">${its.map(itemHtml).join('')}</div>
           </div><div class="sug-dir">
             <div class="dir-tit">Nome do card <button class="bt pq" data-copiar="nome"${nome ? '' : ' disabled'}>Copiar</button></div>
@@ -272,6 +273,25 @@
     main.querySelectorAll('.sug').forEach((art) => {
       const sid = art.dataset.sug, s = d.sugestoes.find((x) => x.id === sid);
       const its = d.itens.filter((x) => x.sugestao_id === sid);
+      const usaCard = async (nomeCard) => {
+        try { await api('sugestoes/' + sid, { method: 'PATCH', body: { card_trello: nomeCard } }); toast(nomeCard ? 'Ligado ao card do planejamento' : 'Vai virar card novo'); recarrega(); } catch (e) { toast(e.message); }
+      };
+      art.querySelectorAll('[data-card]').forEach((b) => (b.onclick = () => usaCard(b.dataset.card)));
+      const bp = art.querySelector('[data-procurar]');
+      if (bp) bp.onclick = async () => {
+        const res = art.querySelector('.procura-res'); bp.disabled = true; res.innerHTML = '<p class="mut">Procurando no Trello…</p>';
+        try {
+          const r = await api('sugestoes/' + sid + '/procurar');
+          if (!r.quadro) { res.innerHTML = `<p class="falhou">Não achei o quadro deste cliente no Trello. Confira o cliente do conteúdo.${r.quadros && r.quadros.length ? ' Quadros parecidos: ' + esc(r.quadros.slice(0, 5).join(', ')) : ''}</p>`; return; }
+          if (!r.cards.length) { res.innerHTML = `<p class="mut">O quadro ${esc(r.quadro)} não tem cards em aberto. Vai virar card novo.</p>`; return; }
+          const bons = r.cards.filter((c) => c.nota > 0).slice(0, 6), linha = (c) => `<li><span><b>${esc(c.nome)}</b> <span class="mut">· ${esc(c.lista || '')}${c.ja_tem_link ? ' · já tem link' : ''}</span></span> <button class="bt pq" data-card="${esc(c.nome)}">Usar este</button></li>`;
+          res.innerHTML = `<p class="mut">Quadro ${esc(r.quadro)} · ${r.cards.length} card(s) em aberto.</p>`
+            + (bons.length ? `<p class="dir-tit">Mais parecidos</p><ul class="procura-lista">${bons.map(linha).join('')}</ul>` : '<p class="mut">Nenhum card parecido com este conteúdo. Escolha na lista ou deixe como card novo.</p>')
+            + `<label class="campo">Todos os cards em aberto<select data-todos><option value="">— escolher —</option>${r.cards.map((c) => `<option value="${esc(c.nome)}">${esc(c.nome)} · ${esc(c.lista || '')}</option>`).join('')}</select></label>`;
+          res.querySelectorAll('[data-card]').forEach((b) => (b.onclick = () => usaCard(b.dataset.card)));
+          res.querySelector('[data-todos]').onchange = (e) => e.target.value && usaCard(e.target.value);
+        } catch (e) { res.innerHTML = `<p class="falhou">${esc(e.message)}</p>`; } finally { bp.disabled = false; }
+      };
       art.querySelectorAll('[data-campo]').forEach((el) => (el.onchange = async () => {
         const c = el.dataset.campo; let v = el.value.trim();
         if (c === 'data') { const m = /^(\d{1,2})\D?(\d{1,2})$/.exec(v); if (v && m) v = m[1].padStart(2, '0') + '/' + m[2].padStart(2, '0'); if (v && !diaSemana(v)) { toast('Data inválida. Use DD/MM.'); el.focus(); return; } el.value = v; }
