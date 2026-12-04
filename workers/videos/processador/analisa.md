@@ -32,10 +32,11 @@ Você é o agente que **assiste** os vídeos de uma gravação da YAMB e separa 
    - `media` quando é provável.
    - `baixa` quando é um palpite. Se for palpite, prefira mandar para `sem`.
    Explique o porquê em `motivo`, em uma ou duas frases simples.
+   Escreva também o `resumo` de cada conteúdo (vai na descrição do card, para o editor e o social media): 2 a 4 frases simples dizendo do que trata o vídeo, quem aparece, a mensagem principal (oferta/tema) e a chamada final, se houver. Baseie-se no que se ouve e se vê; não invente.
 8. Escreva o resultado em um arquivo JSON, no scratchpad, neste formato:
    ```json
    {"sugestoes": [{"titulo": "TOALHA SEMPRE LIMPA", "cliente": "CASATINI", "formato": "REELS", "social": "Brisa alves",
-                    "certeza": "alta", "motivo": "...", "card_trello": "03/12 QUI- TOALHA SEMPRE LIMPA (ou vazio se não houver)",
+                    "certeza": "alta", "motivo": "...", "resumo": "Dra. X explica ... e convida a agendar pelo WhatsApp.", "card_trello": "03/12 QUI- TOALHA SEMPRE LIMPA (ou vazio se não houver)",
                     "itens": [{"n": 23, "papel": "principal", "descricao": "take completo com a prova do líquido"}]}],
     "sem": [{"n": 24, "descricao": "entrada da loja com a roleta; não sei a que conteúdo pertence"}]}
    ```

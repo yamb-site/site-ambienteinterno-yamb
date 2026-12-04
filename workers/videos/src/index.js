@@ -235,9 +235,9 @@ async function proc(req, env, p) {
     const st = [env.DB.prepare('DELETE FROM sugestoes WHERE lote_id=?').bind(l.id), env.DB.prepare('UPDATE itens SET sugestao_id=NULL, papel=NULL, descricao=NULL WHERE lote_id=?').bind(l.id)];
     sug.forEach((s, k) => {
       const sid = novoId();
-      st.push(env.DB.prepare('INSERT INTO sugestoes (id, lote_id, ordem, cliente, titulo, formato, social, certeza, motivo, card_trello, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      st.push(env.DB.prepare('INSERT INTO sugestoes (id, lote_id, ordem, cliente, titulo, formato, social, certeza, motivo, card_trello, atualizado_em, resumo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
         .bind(sid, l.id, k + 1, l.cliente || txt(s.cliente, 80).toUpperCase() || null, txt(s.titulo, 160).toUpperCase(), FORMATOS.includes(s.formato) ? s.formato : null, txt(s.social, 80) || null,
-          ['alta', 'media', 'baixa'].includes(s.certeza) ? s.certeza : 'media', txt(s.motivo, 1500), txt(s.card_trello, 300) || null, agora()));
+          ['alta', 'media', 'baixa'].includes(s.certeza) ? s.certeza : 'media', txt(s.motivo, 1500), txt(s.card_trello, 300) || null, agora(), txt(s.resumo, 1200) || null));
       (Array.isArray(s.itens) ? s.itens : []).filter((x) => ids.has(x.id)).forEach((x) => st.push(env.DB.prepare('UPDATE itens SET sugestao_id=?, papel=?, descricao=? WHERE lote_id=? AND id=?')
         .bind(sid, PAPEIS.includes(x.papel) ? x.papel : 'apoio', txt(x.descricao, 400) || null, l.id, x.id)));
     });
@@ -329,13 +329,14 @@ async function api(req, env, url) {
       cliente: 'cliente' in corpo ? txt(corpo.cliente, 80).toUpperCase() || null : s.cliente,
       formato: 'formato' in corpo ? (FORMATOS.includes(corpo.formato) ? corpo.formato : null) : s.formato,
       social: 'social' in corpo ? txt(corpo.social, 80) || null : s.social,
+      resumo: 'resumo' in corpo ? txt(corpo.resumo, 1200) || null : s.resumo,
       status: 'status' in corpo ? (['sugerida', 'descartada'].includes(corpo.status) ? corpo.status : s.status) : s.status,
       data: d || null,
     };
     const mud = Object.keys(n).filter((k) => n[k] !== s[k]);
     if (!mud.length) return json({ ok: true });
-    await env.DB.batch([env.DB.prepare('UPDATE sugestoes SET titulo=?, cliente=?, formato=?, social=?, status=?, data=?, atualizado_em=?, atualizado_por=? WHERE id=?')
-      .bind(n.titulo, n.cliente, n.formato, n.social, n.status, n.data, agora(), quem, s.id),
+    await env.DB.batch([env.DB.prepare('UPDATE sugestoes SET titulo=?, cliente=?, formato=?, social=?, status=?, data=?, resumo=?, atualizado_em=?, atualizado_por=? WHERE id=?')
+      .bind(n.titulo, n.cliente, n.formato, n.social, n.status, n.data, n.resumo, agora(), quem, s.id),
       hist(env, s.lote_id, quem, (n.status !== s.status ? (n.status === 'aprovada' ? 'aprovou' : n.status === 'descartada' ? 'descartou' : 'reabriu') : 'mudou ' + mud.join(', ') + ' de') + ' "' + (n.titulo || 'sem título') + '"')]);
     return json({ ok: true });
   }

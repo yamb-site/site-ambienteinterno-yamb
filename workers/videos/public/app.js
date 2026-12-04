@@ -49,7 +49,7 @@
     return usa.length > 1 ? 'FEED' : 'Post único';
   }
   /* descrição do card, do jeito que vocês sobem */
-  function descricao(itens) {
+  function descricao(itens, s) {
     const usa = itens.filter((x) => x.papel !== 'falso').sort((a, b) => ORDEM_PAPEL[a.papel] - ORDEM_PAPEL[b.papel] || a.ordem - b.ordem);
     if (!usa.length) return '';
     const vids = usa.filter((x) => x.tipo === 'V'), fotos = usa.filter((x) => x.tipo === 'F'), auds = usa.filter((x) => x.tipo === 'A');
@@ -57,6 +57,7 @@
     const l = ['LINK PARA EDITAR - ' + pri.link];
     const au = pri.tipo === 'A' ? auds.filter((x) => x !== pri) : auds; // áudio gravado à parte vai colado ao vídeo, cada um com seu link
     au.forEach((x) => l.push('ÁUDIO - ' + x.link));
+    if (s && s.resumo) l.push('', 'RESUMO DO VÍDEO', s.resumo.trim());
     const alt = vids.filter((x) => x !== pri && x.papel === 'alternativo'), apo = vids.filter((x) => x !== pri && x.papel !== 'alternativo');
     if (alt.length) l.push('', 'TAKE ALTERNATIVO', ...alt.map((x) => x.link));
     if (apo.length) l.push('', 'APOIO (IMAGENS SEM FALA)', ...apo.map((x) => x.link));
@@ -211,7 +212,7 @@
     if (d.sugestoes.length) {
       corpo = faseAviso() + '<div class="sugs">' + d.sugestoes.map((s) => {
         const its = (porSug[s.id] || []).sort((a, b) => ORDEM_PAPEL[a.papel] - ORDEM_PAPEL[b.papel] || a.ordem - b.ordem);
-        const fmt = s.formato || formatoPadrao(its), mem = membros(s, its), nome = nomeCard(s), desc = descricao(its);
+        const fmt = s.formato || formatoPadrao(its), mem = membros(s, its), nome = nomeCard(s), desc = descricao(its, s);
         return `<article class="sug ${s.status}" data-sug="${s.id}" aria-labelledby="t-${s.id}"${trava(s) ? ' data-travado' : ''}>
           <div class="sug-cab"><span class="cert ${s.certeza}">Certeza ${s.certeza === 'media' ? 'média' : s.certeza}</span>
             <span class="cli">${esc(s.cliente || 'Cliente não identificado')}</span>
@@ -228,6 +229,7 @@
               <label class="campo">Formato<select data-campo="formato">${['REELS', 'Post único', 'STORY', 'FEED'].map((f) => `<option${f === fmt ? ' selected' : ''}>${f}</option>`).join('')}</select></label>
               <label class="campo">Social media<input type="text" data-campo="social" value="${esc(s.social || '')}" placeholder="Ex.: Brisa alves"></label></div>
             <div><div class="dir-tit" style="margin-bottom:6px">Membros</div><div class="membros">${mem.map((n) => `<span class="membro"><i>${esc(n.slice(0, 1))}</i>${esc(n)}</span>`).join('') || '<span class="mut">—</span>'}</div></div>
+            <label class="campo">Resumo do vídeo (vai na descrição do card)<textarea data-campo="resumo" rows="3" placeholder="Do que trata o vídeo, quem aparece, a mensagem principal.">${esc(s.resumo || '')}</textarea></label>
             ${s.motivo ? `<p class="motivo"><b>Por quê:</b> ${esc(s.motivo)}</p>` : ''}
             ${s.card_trello ? `<p class="trello">Corresponde ao card do planejamento: <b>${esc(s.card_trello)}</b></p>` : '<p class="trello">Sem card no planejamento: vira card novo.</p>'}
             <div class="itens">${its.map(itemHtml).join('')}</div>
@@ -288,7 +290,7 @@
       }));
       const be = art.querySelector('[data-acao=enviar]');
       if (be) be.onclick = async () => {
-        const nome = nomeCard(s), desc = descricao(its), fmt = art.querySelector('[data-campo=formato]').value, mem = membros(s, its);
+        const nome = nomeCard(s), desc = descricao(its, s), fmt = art.querySelector('[data-campo=formato]').value, mem = membros(s, its);
         if (!nome) { toast('Digite a data antes de aprovar.'); art.querySelector('[data-campo=data]').focus(); return; }
         if (!s.cliente) { toast('Diga o cliente antes de aprovar.'); art.querySelector('[data-campo=cliente]').focus(); return; }
         if (!desc) { toast('Este conteúdo não tem itens.'); return; }
@@ -306,7 +308,7 @@
         try { await api('sugestoes/' + sid + '/desfazer', { method: 'POST' }); toast('Envio desfeito'); } catch (e) { toast(e.message); }
         recarrega();
       };
-      art.querySelectorAll('[data-copiar]').forEach((b) => (b.onclick = () => copiar(b.dataset.copiar === 'nome' ? nomeCard(s) : descricao(its))));
+      art.querySelectorAll('[data-copiar]').forEach((b) => (b.onclick = () => copiar(b.dataset.copiar === 'nome' ? nomeCard(s) : descricao(its, s))));
     });
     const bn = $('btNovoSug'); if (bn) bn.onclick = async () => { const t = prompt('Título do novo conteúdo:'); if (!t) return; try { await api('sugestoes', { method: 'POST', body: { lote_id: l.id, titulo: t } }); recarrega(); } catch (e) { toast(e.message); } };
     $('selCli').onchange = async (e) => { if (!e.target.value) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'cliente', cliente: e.target.value } }); toast('Cliente definido'); recarrega(); } catch (er) { toast(er.message); } };
