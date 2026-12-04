@@ -73,7 +73,11 @@ input:focus,select:focus{border-color:var(--gold);outline:none}
 .barra i{display:block;height:100%;background:var(--gold);border-radius:999px;transition:width .4s}
 .sugs{display:grid;gap:18px}
 .sug{border:1px solid var(--linha2);border-radius:20px;background:var(--sup);overflow:hidden}
-.sug.aprovada{border-color:rgba(158,214,176,.55)}
+.sug.enviada{border-color:rgba(158,214,176,.55)}
+.sug.aprovada{border-color:rgba(240,165,148,.5)}
+.enviado,.atencao,.falhou{margin:0;padding:9px 16px;font-size:13px;border-top:1px solid var(--linha)}
+.enviado{color:var(--ok)}.enviado a{color:var(--bone);font-weight:600}
+.atencao{color:var(--gold2)}.falhou{color:var(--bad)}
 .sug.descartada{opacity:.55}
 .sug-cab{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--linha);background:var(--sup2)}
 .sug-cab .cli{font-size:12px;color:var(--ink);text-transform:uppercase;letter-spacing:.06em}

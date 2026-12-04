@@ -1,0 +1,10 @@
+ALTER TABLE sugestoes ADD COLUMN envio_nome TEXT;
+ALTER TABLE sugestoes ADD COLUMN envio_desc TEXT;
+ALTER TABLE sugestoes ADD COLUMN envio_membros TEXT;
+ALTER TABLE sugestoes ADD COLUMN envio_erro TEXT;
+ALTER TABLE sugestoes ADD COLUMN trello_id TEXT;
+ALTER TABLE sugestoes ADD COLUMN trello_url TEXT;
+ALTER TABLE sugestoes ADD COLUMN trello_novo INTEGER;
+ALTER TABLE sugestoes ADD COLUMN desc_anterior TEXT;
+ALTER TABLE sugestoes ADD COLUMN enviado_em INTEGER;
+ALTER TABLE sugestoes ADD COLUMN enviado_por TEXT;

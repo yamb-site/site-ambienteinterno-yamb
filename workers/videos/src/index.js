@@ -4,11 +4,12 @@
    Fase 1: SÓ CONFERÊNCIA. Nada é gravado no Trello e nada é alterado no Google Fotos.
    Login: mesmo usuário e senha do interno, mas só a direção (Gabriel, Yasmim, Vitória). */
 import { EQUIPE, GESTAO } from '../../quadros/src/equipe.js';
+import { trelloLigado, enviaCard, desfazCard } from './trello.js';
 
 const DIA = 864e5, SESSAO_DIAS = 30;
 const PAPEIS = ['principal', 'alternativo', 'apoio', 'falso', 'foto'];
 const FORMATOS = ['REELS', 'Post único', 'STORY', 'FEED'];
-const STATUS_SUG = ['sugerida', 'aprovada', 'descartada'];
+
 
 const enc = new TextEncoder();
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -155,6 +156,14 @@ async function proc(req, env, p) {
   return erro('não encontrado', 404);
 }
 
+async function desfaz(env, s, quem) {
+  if (s.status !== 'enviada') return null;
+  try { await desfazCard(env, s); } catch (e) { return e.message; }
+  await env.DB.batch([env.DB.prepare("UPDATE sugestoes SET status='sugerida', trello_id=NULL, trello_url=NULL, trello_novo=NULL, desc_anterior=NULL, envio_erro=NULL, enviado_em=NULL, enviado_por=NULL, atualizado_em=?, atualizado_por=? WHERE id=?").bind(agora(), quem, s.id),
+    hist(env, s.lote_id, quem, (s.trello_novo ? 'arquivou no Trello' : 'tirou o link do card') + ' "' + (s.envio_nome || s.titulo) + '"')]);
+  return null;
+}
+
 async function api(req, env, url) {
   const p = url.pathname.replace(/^\/api/, '').split('/').filter(Boolean), m = req.method;
   if (p[0] === 'saude') { const r = await um(env, "SELECT count(*) n, sum(status IN ('na_fila','preparando','analisando')) f FROM lotes WHERE arquivado=0"); return json({ ok: true, lotes: r.n, na_fila: r.f || 0, em: new Date().toISOString() }); }
@@ -175,7 +184,7 @@ async function api(req, env, url) {
   if (m !== 'GET' && req.headers.get('x-v') !== '1') return erro('pedido recusado', 403);
   const corpo = m === 'POST' || m === 'PATCH' ? await req.json().catch(() => ({})) : null;
 
-  if (p[0] === 'eu') return json({ quem, nome: EQUIPE[quem].nome, foto: EQUIPE[quem].foto });
+  if (p[0] === 'eu') return json({ quem, nome: EQUIPE[quem].nome, foto: EQUIPE[quem].foto, trello: trelloLigado(env) });
 
   if (p[0] === 'lotes' && !p[1] && m === 'GET') {
     return json(await todos(env, `SELECT l.*, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='V') AS videos, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='F') AS fotos,
@@ -187,6 +196,7 @@ async function api(req, env, url) {
   if (p[0] === 'lotes' && p[1] && !p[2] && m === 'PATCH') {
     const l = await um(env, 'SELECT * FROM lotes WHERE id=?', p[1]); if (!l) return erro('Lote não encontrado.', 404);
     if (corpo.acao === 'arquivar') { await env.DB.batch([env.DB.prepare('UPDATE lotes SET arquivado=1, atualizado_em=? WHERE id=?').bind(agora(), l.id), hist(env, l.id, quem, 'arquivou o lote')]); return json({ ok: true }); }
+    if (corpo.acao === 'refazer' && (await um(env, "SELECT id FROM sugestoes WHERE lote_id=? AND status='enviada'", l.id))) return erro('Há cards deste álbum no Trello. Desfaça o envio antes de mandar o agente assistir de novo.');
     if (corpo.acao === 'refazer') { // manda o agente assistir de novo (apaga as sugestões, mantém as falas já transcritas)
       await env.DB.batch([env.DB.prepare('DELETE FROM sugestoes WHERE lote_id=?').bind(l.id), env.DB.prepare('UPDATE itens SET sugestao_id=NULL, papel=NULL, descricao=NULL WHERE lote_id=?').bind(l.id),
         env.DB.prepare("UPDATE lotes SET status='na_fila', etapa=NULL, erro=NULL, atualizado_em=? WHERE id=?").bind(agora(), l.id), hist(env, l.id, quem, 'pediu para o agente assistir de novo')]);
@@ -197,6 +207,7 @@ async function api(req, env, url) {
 
   if (p[0] === 'sugestoes' && p[1] && m === 'PATCH') {
     const s = await um(env, 'SELECT * FROM sugestoes WHERE id=?', p[1]); if (!s) return erro('Conteúdo não encontrado.', 404);
+    if (['enviada', 'enviando'].includes(s.status)) return erro('Este card já está no Trello. Use "Desfazer envio" antes de mudar.');
     const d = 'data' in corpo ? txt(corpo.data, 5) : s.data;
     if (d && !/^\d{2}\/\d{2}$/.test(d)) return erro('Data no formato DD/MM.');
     const n = {
@@ -204,7 +215,7 @@ async function api(req, env, url) {
       cliente: 'cliente' in corpo ? txt(corpo.cliente, 80).toUpperCase() || null : s.cliente,
       formato: 'formato' in corpo ? (FORMATOS.includes(corpo.formato) ? corpo.formato : null) : s.formato,
       social: 'social' in corpo ? txt(corpo.social, 80) || null : s.social,
-      status: 'status' in corpo ? (STATUS_SUG.includes(corpo.status) ? corpo.status : s.status) : s.status,
+      status: 'status' in corpo ? (['sugerida', 'descartada'].includes(corpo.status) ? corpo.status : s.status) : s.status,
       data: d || null,
     };
     const mud = Object.keys(n).filter((k) => n[k] !== s[k]);
@@ -213,6 +224,43 @@ async function api(req, env, url) {
       .bind(n.titulo, n.cliente, n.formato, n.social, n.status, n.data, agora(), quem, s.id),
       hist(env, s.lote_id, quem, (n.status !== s.status ? (n.status === 'aprovada' ? 'aprovou' : n.status === 'descartada' ? 'descartou' : 'reabriu') : 'mudou ' + mud.join(', ') + ' de') + ' "' + (n.titulo || 'sem título') + '"')]);
     return json({ ok: true });
+  }
+  /* ---------- Fase 2: enviar ao Trello (só com aprovação de alguém da direção) ---------- */
+  if (p[0] === 'sugestoes' && p[1] && p[2] === 'enviar' && m === 'POST') {
+    const s = await um(env, 'SELECT * FROM sugestoes WHERE id=?', p[1]); if (!s) return erro('Conteúdo não encontrado.', 404);
+    if (s.status === 'enviada') return json({ ok: true, url: s.trello_url });
+    if (!trelloLigado(env)) return erro('O Trello ainda não está conectado ao site.');
+    const l = await um(env, 'SELECT * FROM lotes WHERE id=?', s.lote_id);
+    const nome = txt(corpo.nome, 300), desc = txt(corpo.desc, 15000), formato = FORMATOS.includes(corpo.formato) ? corpo.formato : null;
+    const membros = (Array.isArray(corpo.membros) ? corpo.membros : []).map((x) => txt(x, 80)).filter(Boolean).slice(0, 6);
+    // o que vai para o Trello tem de ser exatamente o que foi conferido: data, título e links deste álbum
+    if (!s.data || !nome.startsWith(s.data + ' ') || !nome.endsWith(s.titulo || '')) return erro('Digite a data antes de aprovar.');
+    if (!desc.startsWith('LINK PARA EDITAR - https://photos.google.com/share/' + l.album_id + '/')) return erro('A descrição não bate com este álbum.');
+    if (!s.cliente) return erro('Diga o cliente antes de aprovar.');
+    if (!formato) return erro('Escolha o formato.');
+    // trava: se duas pessoas aprovarem ao mesmo tempo, só um card é criado
+    const trava = await env.DB.prepare("UPDATE sugestoes SET status='enviando', atualizado_em=?, atualizado_por=? WHERE id=? AND (status IN ('sugerida','aprovada') OR (status='enviando' AND atualizado_em<?))").bind(agora(), quem, s.id, agora() - 120000).run();
+    if (!trava.meta.changes) return erro('Este conteúdo já está sendo enviado. Espere um pouco e atualize a página.', 409);
+    try {
+      const r = await enviaCard(env, { cliente: s.cliente, nome, desc, formato, membros, card_trello: s.card_trello });
+      await env.DB.batch([env.DB.prepare("UPDATE sugestoes SET status='enviada', formato=?, envio_nome=?, envio_desc=?, envio_membros=?, envio_erro=?, trello_id=?, trello_url=?, trello_novo=?, desc_anterior=?, enviado_em=?, enviado_por=?, atualizado_em=?, atualizado_por=? WHERE id=?")
+        .bind(formato, nome, desc, JSON.stringify(membros), r.avisos.length ? 'Atenção: ' + r.avisos.join('; ') + '.' : null, r.id, r.url, r.novo ? 1 : 0, r.desc_anterior, agora(), quem, agora(), quem, s.id),
+        hist(env, s.lote_id, quem, (r.novo ? 'enviou ao Trello (' + r.quadro + ' · ' + r.lista + ')' : 'colocou o link no card existente de ' + r.quadro) + ' "' + nome + '"')]);
+      return json({ ok: true, url: r.url, avisos: r.avisos });
+    } catch (e) {
+      await roda(env, "UPDATE sugestoes SET status='aprovada', envio_erro=?, atualizado_em=?, atualizado_por=? WHERE id=?", txt(e.message, 400), agora(), quem, s.id);
+      return erro('Não consegui enviar: ' + e.message, 502);
+    }
+  }
+  if (p[0] === 'sugestoes' && p[1] && p[2] === 'desfazer' && m === 'POST') {
+    const s = await um(env, 'SELECT * FROM sugestoes WHERE id=?', p[1]); if (!s) return erro('Conteúdo não encontrado.', 404);
+    const r = await desfaz(env, s, quem); return r ? erro(r, 502) : json({ ok: true });
+  }
+  if (p[0] === 'lotes' && p[1] && p[2] === 'desfazer' && m === 'POST') { // desfazer lote: tira do Trello tudo o que este álbum enviou
+    const ss = await todos(env, "SELECT * FROM sugestoes WHERE lote_id=? AND status='enviada'", p[1]), falhas = [];
+    for (const s of ss) { const r = await desfaz(env, s, quem); if (r) falhas.push(s.envio_nome + ': ' + r); }
+    await roda(env, 'INSERT INTO historico (lote_id, quem, acao, em) VALUES (?,?,?,?)', p[1], quem, 'desfez o lote no Trello (' + (ss.length - falhas.length) + ' de ' + ss.length + ')', agora());
+    return falhas.length ? erro('Alguns não deu para desfazer: ' + falhas.join(' · '), 502) : json({ ok: true, desfeitos: ss.length });
   }
   if (p[0] === 'sugestoes' && !p[1] && m === 'POST') { // conteúdo novo, criado na conferência
     const l = await um(env, 'SELECT * FROM lotes WHERE id=?', txt(corpo.lote_id, 40)); if (!l) return erro('Lote não encontrado.', 404);
@@ -224,7 +272,10 @@ async function api(req, env, url) {
   if (p[0] === 'itens' && p[1] && p[2] && m === 'PATCH') { // mover item: /api/itens/<lote>/<item>
     const x = await um(env, 'SELECT * FROM itens WHERE lote_id=? AND id=?', p[1], p[2]); if (!x) return erro('Item não encontrado.', 404);
     const sid = corpo.sugestao_id ? txt(corpo.sugestao_id, 40) : null;
-    if (sid && !(await um(env, 'SELECT id FROM sugestoes WHERE id=? AND lote_id=?', sid, p[1]))) return erro('Conteúdo não encontrado.', 404);
+    const destino = sid ? await um(env, 'SELECT id, status FROM sugestoes WHERE id=? AND lote_id=?', sid, p[1]) : null;
+    if (sid && !destino) return erro('Conteúdo não encontrado.', 404);
+    const origem = x.sugestao_id ? await um(env, 'SELECT status FROM sugestoes WHERE id=?', x.sugestao_id) : null;
+    if ([destino, origem].some((q) => q && ['enviada', 'enviando'].includes(q.status))) return erro('Esse conteúdo já está no Trello. Use "Desfazer envio" antes de mexer nos itens.');
     const papel = sid ? (PAPEIS.includes(corpo.papel) ? corpo.papel : x.tipo === 'F' ? 'foto' : 'apoio') : null;
     await env.DB.batch([env.DB.prepare('UPDATE itens SET sugestao_id=?, papel=? WHERE lote_id=? AND id=?').bind(sid, papel, p[1], p[2]),
       hist(env, p[1], quem, 'moveu o item ' + x.ordem + (sid ? '' : ' para "precisa de vocês"'))]);

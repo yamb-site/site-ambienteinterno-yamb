@@ -1,4 +1,4 @@
-/* Vídeos YAMB — tela (videos.yamb.com.br). Fase 1: conferência. Nada vai para o Trello daqui. */
+/* Vídeos YAMB — tela (videos.yamb.com.br). Fase 2: conferência + envio ao Trello (só quando alguém aprova; dá para desfazer). */
 (() => {
   const $ = (id) => document.getElementById(id);
   const main = $('conteudo');
@@ -109,9 +109,19 @@
     agenda(() => location.hash === '#/' && ls.some((l) => ST[l.status] && ST[l.status][1] === 'trab') && telaInicio());
   }
   const faseAviso = () => `<p class="aviso-fase"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
-    <span><b>Fase de conferência:</b> nada é enviado ao Trello e nada muda no Google Fotos. Confira, ajuste e use <b>Copiar</b> para colar no card.</span></p>`;
+    <span>${eu && eu.trello ? '<b>Confira antes de aprovar:</b> só vai para o Trello o que vocês aprovarem, e cada envio pode ser desfeito. Nada muda no Google Fotos.'
+      : '<b>O Trello ainda não está conectado:</b> por enquanto nada é enviado. Confira, ajuste e use <b>Copiar</b> para colar no card.'}</span></p>`;
 
   function agenda(fn) { clearTimeout(timer); timer = setTimeout(fn, 15000); }
+
+  function botoes(s) {
+    if (s.status === 'enviada') return `<span class="st ok">No Trello</span><button class="bt pq" data-acao="desfazer">Desfazer envio</button>`;
+    if (s.status === 'enviando') return `<span class="st trab">Enviando…</span>`;
+    if (s.status === 'descartada') return `<span class="st">Descartado</span><button class="bt pq" data-st="sugerida">Desfazer</button>`;
+    const env = eu && eu.trello ? `<button class="bt pq pri" data-acao="enviar">${s.status === 'aprovada' ? 'Tentar de novo' : 'Aprovar e enviar ao Trello'}</button>`
+      : `<button class="bt pq pri" disabled title="O Trello ainda não está conectado">Aprovar e enviar ao Trello</button>`;
+    return env + `<button class="bt pq" data-st="descartada">Descartar</button>`;
+  }
 
   async function telaLote(id) {
     const d = await api('lotes/' + id);
@@ -144,16 +154,19 @@
     }
     if (l.status === 'erro') topo += `<div class="prog"><b style="color:var(--bad)">Deu erro</b><div class="mut">${esc(l.erro || '')}</div></div>`;
 
+    const trava = (s) => ['enviada', 'enviando'].includes(s.status);
     let corpo = '';
     if (d.sugestoes.length) {
       corpo = faseAviso() + '<div class="sugs">' + d.sugestoes.map((s) => {
         const its = (porSug[s.id] || []).sort((a, b) => ORDEM_PAPEL[a.papel] - ORDEM_PAPEL[b.papel] || a.ordem - b.ordem);
         const fmt = s.formato || formatoPadrao(its), mem = membros(s, its), nome = nomeCard(s), desc = descricao(its);
-        return `<article class="sug ${s.status}" data-sug="${s.id}" aria-labelledby="t-${s.id}">
+        return `<article class="sug ${s.status}" data-sug="${s.id}" aria-labelledby="t-${s.id}"${trava(s) ? ' data-travado' : ''}>
           <div class="sug-cab"><span class="cert ${s.certeza}">Certeza ${s.certeza === 'media' ? 'média' : s.certeza}</span>
             <span class="cli">${esc(s.cliente || 'Cliente não identificado')}</span>
             <span class="mut" style="font-size:12px">${its.filter((x) => x.tipo === 'V').length} vídeo(s) · ${its.filter((x) => x.tipo === 'F').length} foto(s)</span>
-            <div class="bts">${s.status === 'sugerida' ? `<button class="bt pq pri" data-st="aprovada">Aprovar</button><button class="bt pq" data-st="descartada">Descartar</button>` : `<span class="st ${s.status === 'aprovada' ? 'ok' : ''}">${s.status === 'aprovada' ? 'Aprovado' : 'Descartado'}</span><button class="bt pq" data-st="sugerida">Desfazer</button>`}</div></div>
+            <div class="bts">${botoes(s)}</div></div>
+          ${s.status === 'enviada' ? `<p class="enviado">No Trello${s.trello_novo ? '' : ' (link colocado no card do planejamento)'}: <a href="${esc(s.trello_url)}" target="_blank" rel="noopener noreferrer">${esc(s.envio_nome || 'abrir o card')}</a></p>` : ''}
+          ${s.envio_erro ? `<p class="${s.status === 'enviada' ? 'atencao' : 'falhou'}" role="alert">${s.status === 'enviada' ? '' : '<b>Não foi para o Trello.</b> '}${esc(s.envio_erro)}</p>` : ''}
           <div class="sug-corpo"><div class="sug-esq">
             <h2 class="sr" id="t-${s.id}">${esc(s.titulo)}</h2>
             <div class="nome-card"><label class="campo">Data<input type="text" class="data" data-campo="data" value="${esc(s.data || '')}" placeholder="DD/MM" maxlength="5" inputmode="numeric"></label>
@@ -182,7 +195,7 @@
     if (st[1] === 'trab' && !d.sugestoes.length) corpo += `<h2 style="margin:6px 0 10px">Itens do álbum</h2><div class="itens">${d.itens.map(itemHtml).join('')}</div>`;
 
     const rodape = `<div class="cab" style="margin-top:26px">${l.status === 'pronto' ? '<button class="bt" id="btNovoSug">Novo conteúdo</button>' : ''}
-      <div class="bts">${['pronto', 'erro'].includes(l.status) ? '<button class="bt" id="btRefazer">Assistir de novo</button>' : ''}<button class="bt" id="btArquivar">Arquivar</button></div></div>
+      <div class="bts">${d.sugestoes.some((s) => s.status === 'enviada') ? '<button class="bt" id="btDesfazLote">Desfazer envios do álbum</button>' : ''}${['pronto', 'erro'].includes(l.status) ? '<button class="bt" id="btRefazer">Assistir de novo</button>' : ''}<button class="bt" id="btArquivar">Arquivar</button></div></div>
       <details class="hist"><summary>Histórico</summary><ul>${d.historico.map((h) => `<li>${dataBr(h.em)} · <b>${esc(h.quem)}</b> ${esc(h.acao)}</li>`).join('')}</ul></details>`;
     main.innerHTML = topo + corpo + rodape;
     liga(d);
@@ -210,13 +223,40 @@
           art.querySelector('[data-copiar=nome]').disabled = !nome;
         } catch (e) { toast(e.message); }
       }));
+      if (art.hasAttribute('data-travado')) art.querySelectorAll('[data-campo], [data-mover]').forEach((el) => { el.disabled = true; el.title = 'Já está no Trello. Use "Desfazer envio" para mudar.'; });
       art.querySelectorAll('[data-st]').forEach((b) => (b.onclick = async () => {
-        if (b.dataset.st === 'aprovada' && !diaSemana(s.data)) { toast('Digite a data antes de aprovar.'); art.querySelector('[data-campo=data]').focus(); return; }
         try { await api('sugestoes/' + sid, { method: 'PATCH', body: { status: b.dataset.st } }); recarrega(); } catch (e) { toast(e.message); }
       }));
+      const be = art.querySelector('[data-acao=enviar]');
+      if (be) be.onclick = async () => {
+        const nome = nomeCard(s), desc = descricao(its), fmt = art.querySelector('[data-campo=formato]').value, mem = membros(s, its);
+        if (!nome) { toast('Digite a data antes de aprovar.'); art.querySelector('[data-campo=data]').focus(); return; }
+        if (!s.cliente) { toast('Diga o cliente antes de aprovar.'); art.querySelector('[data-campo=cliente]').focus(); return; }
+        if (!desc) { toast('Este conteúdo não tem itens.'); return; }
+        const onde = s.card_trello ? `colocar o link no card "${s.card_trello}" do quadro ${s.cliente} - YAMB` : `criar no quadro ${s.cliente} - YAMB, lista Feed`;
+        if (!confirm(`Enviar ao Trello?\n\n${nome}\nEtiqueta: ${fmt}\nMembros: ${mem.join(', ') || '—'}\n\nVai ${onde}. Dá para desfazer depois.`)) return;
+        be.disabled = true; be.textContent = 'Enviando…';
+        try { const r = await api('sugestoes/' + sid + '/enviar', { method: 'POST', body: { nome, desc, formato: fmt, membros: mem } }); toast(r.avisos && r.avisos.length ? 'Enviado, com avisos' : 'Enviado ao Trello'); }
+        catch (e) { toast(e.message); }
+        recarrega();
+      };
+      const bd = art.querySelector('[data-acao=desfazer]');
+      if (bd) bd.onclick = async () => {
+        if (!confirm(s.trello_novo ? 'Desfazer o envio? O card será arquivado no Trello (dá para restaurar por lá).' : 'Desfazer o envio? A descrição, os membros e a etiqueta do card voltam ao que eram antes.')) return;
+        bd.disabled = true;
+        try { await api('sugestoes/' + sid + '/desfazer', { method: 'POST' }); toast('Envio desfeito'); } catch (e) { toast(e.message); }
+        recarrega();
+      };
       art.querySelectorAll('[data-copiar]').forEach((b) => (b.onclick = () => copiar(b.dataset.copiar === 'nome' ? nomeCard(s) : descricao(its))));
     });
     const bn = $('btNovoSug'); if (bn) bn.onclick = async () => { const t = prompt('Título do novo conteúdo:'); if (!t) return; try { await api('sugestoes', { method: 'POST', body: { lote_id: l.id, titulo: t } }); recarrega(); } catch (e) { toast(e.message); } };
+    const bdl = $('btDesfazLote'); if (bdl) bdl.onclick = async () => {
+      const n = d.sugestoes.filter((s) => s.status === 'enviada').length;
+      if (!confirm(`Desfazer os ${n} envio(s) deste álbum? Cards criados serão arquivados no Trello; cards do planejamento voltam ao que eram.`)) return;
+      bdl.disabled = true;
+      try { const r = await api('lotes/' + l.id + '/desfazer', { method: 'POST' }); toast(r.desfeitos + ' envio(s) desfeito(s)'); } catch (e) { toast(e.message); }
+      recarrega();
+    };
     const br = $('btRefazer'); if (br) br.onclick = async () => { if (!confirm('O agente vai assistir o álbum de novo e as sugestões atuais (e o que vocês ajustaram) serão apagadas. Continuar?')) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'refazer' } }); recarrega(); } catch (e) { toast(e.message); } };
     $('btArquivar').onclick = async () => { if (!confirm('Arquivar este álbum? Ele some da lista (nada é apagado no Google Fotos).')) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'arquivar' } }); location.hash = '#/'; } catch (e) { toast(e.message); } };
   }
