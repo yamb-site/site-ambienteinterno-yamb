@@ -2,6 +2,11 @@
    Usa a chave e o token do Trello guardados como segredos do Worker (TRELLO_KEY, TRELLO_TOKEN).
    Desfazer: card criado → arquivado (dá para restaurar no Trello); card que já existia → descrição volta a ser a anterior. */
 const API = 'https://api.trello.com/1';
+/* "03/12 QUI- O TEMPO É IMPLACÁVEL" → { data: "03/12", titulo: "O TEMPO É IMPLACÁVEL" } (null se o nome não começa com data) */
+export function partesCard(nome) {
+  const m = /^\s*(\d{1,2})\s*\/\s*(\d{1,2})\s*[^\s-]*\s*-\s*(.+)$/.exec(String(nome || ''));
+  return m ? { data: m[1].padStart(2, '0') + '/' + m[2].padStart(2, '0'), titulo: m[3].trim() } : null;
+}
 const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 async function t(env, metodo, caminho, corpo) {
@@ -42,11 +47,16 @@ export async function enviaCard(env, envio) {
   // Card que já existe no planejamento: põe o link no topo da descrição (e guarda a anterior para desfazer)
   if (envio.card_trello) {
     const cards = await t(env, 'GET', `/boards/${q.id}/cards?filter=open&fields=name,desc,url,idMembers,idLabels`);
-    const c = cards.find((x) => norm(x.name) === norm(envio.card_trello));
+    // mesmo card, mesmo que a data tenha mudado no Trello depois da análise: procura também pelo título sem a data
+    const tit = (n) => norm((partesCard(n) || { titulo: n }).titulo), alvo = tit(envio.card_trello), mesmos = cards.filter((x) => tit(x.name) === alvo);
+    const c = cards.find((x) => norm(x.name) === norm(envio.card_trello)) || (mesmos.length === 1 ? mesmos[0] : null);
     if (c) {
       const novos = [...new Set([...(c.idMembers || []), ...idMembers])], labels = et ? [...new Set([...(c.idLabels || []), et.id])] : c.idLabels;
-      await t(env, 'PUT', `/cards/${c.id}`, { desc: envio.desc + (c.desc ? '\n\n' + c.desc : ''), idMembers: novos.join(','), idLabels: (labels || []).join(',') });
-      return { id: c.id, url: c.url, novo: false, desc_anterior: JSON.stringify({ desc: c.desc || '', idMembers: c.idMembers || [], idLabels: c.idLabels || [] }), quadro: q.name, avisos };
+      // data nova (ou título acertado) → o mesmo card é renomeado; o conteúdo continua o mesmo
+      const renomeia = envio.nome && norm(envio.nome) !== norm(c.name);
+      await t(env, 'PUT', `/cards/${c.id}`, { desc: envio.desc + (c.desc ? '\n\n' + c.desc : ''), idMembers: novos.join(','), idLabels: (labels || []).join(','), ...(renomeia ? { name: envio.nome } : {}) });
+      if (renomeia) avisos.push('o card "' + c.name + '" passou a se chamar "' + envio.nome + '"');
+      return { id: c.id, url: c.url, novo: false, desc_anterior: JSON.stringify({ name: c.name, desc: c.desc || '', idMembers: c.idMembers || [], idLabels: c.idLabels || [] }), quadro: q.name, avisos };
     }
     avisos.push('o card "' + envio.card_trello + '" não foi encontrado; criei um card novo');
   }
@@ -62,7 +72,7 @@ export async function desfazCard(env, s) {
   if (s.trello_novo) await t(env, 'PUT', `/cards/${s.trello_id}`, { closed: true });
   else { // volta descrição, membros e etiquetas ao que eram antes
     let a = {}; try { a = JSON.parse(s.desc_anterior || '{}'); } catch (e) {}
-    await t(env, 'PUT', `/cards/${s.trello_id}`, { desc: a.desc || '', idMembers: (a.idMembers || []).join(','), idLabels: (a.idLabels || []).join(',') });
+    await t(env, 'PUT', `/cards/${s.trello_id}`, { ...(a.name ? { name: a.name } : {}), desc: a.desc || '', idMembers: (a.idMembers || []).join(','), idLabels: (a.idLabels || []).join(',') });
   }
 }
 

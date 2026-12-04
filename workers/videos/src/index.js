@@ -4,7 +4,7 @@
    Fase 1: SÓ CONFERÊNCIA. Nada é gravado no Trello e nada é alterado no Google Fotos.
    Login: mesmo usuário e senha do interno, mas só a direção (Gabriel, Yasmim, Vitória). */
 import { EQUIPE, GESTAO } from '../../quadros/src/equipe.js';
-import { trelloLigado, enviaCard, desfazCard, planejamento } from './trello.js';
+import { trelloLigado, enviaCard, desfazCard, planejamento, partesCard } from './trello.js';
 
 const DIA = 864e5, SESSAO_DIAS = 30;
 const PAPEIS = ['principal', 'alternativo', 'apoio', 'falso', 'foto', 'audio'];
@@ -234,10 +234,10 @@ async function proc(req, env, p) {
     const sug = (Array.isArray(corpo.sugestoes) ? corpo.sugestoes : []).slice(0, 300), ids = new Set((await todos(env, 'SELECT id FROM itens WHERE lote_id=? AND fora=0', l.id)).map((x) => x.id));
     const st = [env.DB.prepare('DELETE FROM sugestoes WHERE lote_id=?').bind(l.id), env.DB.prepare('UPDATE itens SET sugestao_id=NULL, papel=NULL, descricao=NULL WHERE lote_id=?').bind(l.id)];
     sug.forEach((s, k) => {
-      const sid = novoId();
-      st.push(env.DB.prepare('INSERT INTO sugestoes (id, lote_id, ordem, cliente, titulo, formato, social, certeza, motivo, card_trello, atualizado_em, resumo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-        .bind(sid, l.id, k + 1, l.cliente || txt(s.cliente, 80).toUpperCase() || null, txt(s.titulo, 160).toUpperCase(), FORMATOS.includes(s.formato) ? s.formato : null, txt(s.social, 80) || null,
-          ['alta', 'media', 'baixa'].includes(s.certeza) ? s.certeza : 'media', txt(s.motivo, 1500), txt(s.card_trello, 300) || null, agora(), txt(s.resumo, 1200) || null));
+      const sid = novoId(), ct = txt(s.card_trello, 300), pc = partesCard(ct); // card do planejamento: já vem com a data e o título de lá (dá para trocar)
+      st.push(env.DB.prepare('INSERT INTO sugestoes (id, lote_id, ordem, cliente, titulo, formato, social, certeza, motivo, card_trello, atualizado_em, resumo, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(sid, l.id, k + 1, l.cliente || txt(s.cliente, 80).toUpperCase() || null, (pc ? pc.titulo : txt(s.titulo, 160)).toUpperCase(), FORMATOS.includes(s.formato) ? s.formato : null, txt(s.social, 80) || null,
+          ['alta', 'media', 'baixa'].includes(s.certeza) ? s.certeza : 'media', txt(s.motivo, 1500), ct || null, agora(), txt(s.resumo, 1200) || null, pc ? pc.data : null));
       (Array.isArray(s.itens) ? s.itens : []).filter((x) => ids.has(x.id)).forEach((x) => st.push(env.DB.prepare('UPDATE itens SET sugestao_id=?, papel=?, descricao=? WHERE lote_id=? AND id=?')
         .bind(sid, PAPEIS.includes(x.papel) ? x.papel : 'apoio', txt(x.descricao, 400) || null, l.id, x.id)));
     });

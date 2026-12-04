@@ -231,7 +231,7 @@
             <div><div class="dir-tit" style="margin-bottom:6px">Membros</div><div class="membros">${mem.map((n) => `<span class="membro"><i>${esc(n.slice(0, 1))}</i>${esc(n)}</span>`).join('') || '<span class="mut">—</span>'}</div></div>
             <label class="campo">Resumo do vídeo (vai na descrição do card)<textarea data-campo="resumo" rows="3" placeholder="Do que trata o vídeo, quem aparece, a mensagem principal.">${esc(s.resumo || '')}</textarea></label>
             ${s.motivo ? `<p class="motivo"><b>Por quê:</b> ${esc(s.motivo)}</p>` : ''}
-            ${s.card_trello ? `<p class="trello">Corresponde ao card do planejamento: <b>${esc(s.card_trello)}</b></p>` : '<p class="trello">Sem card no planejamento: vira card novo.</p>'}
+            ${s.card_trello ? `<p class="trello">Corresponde ao card do planejamento: <b>${esc(s.card_trello)}</b>. É o mesmo conteúdo: se trocar a data, o mesmo card é renomeado (não cria outro).</p>` : '<p class="trello">Sem card no planejamento: vira card novo.</p>'}
             <div class="itens">${its.map(itemHtml).join('')}</div>
           </div><div class="sug-dir">
             <div class="dir-tit">Nome do card <button class="bt pq" data-copiar="nome"${nome ? '' : ' disabled'}>Copiar</button></div>
@@ -294,7 +294,7 @@
         if (!nome) { toast('Digite a data antes de aprovar.'); art.querySelector('[data-campo=data]').focus(); return; }
         if (!s.cliente) { toast('Diga o cliente antes de aprovar.'); art.querySelector('[data-campo=cliente]').focus(); return; }
         if (!desc) { toast('Este conteúdo não tem itens.'); return; }
-        const onde = s.card_trello ? `colocar o link no card "${s.card_trello}" do quadro ${s.cliente} - YAMB` : `criar no quadro ${s.cliente} - YAMB, lista Feed`;
+        const onde = s.card_trello ? `colocar o link no card "${s.card_trello}" do quadro ${s.cliente} - YAMB` + (nome && nome.toUpperCase() !== s.card_trello.toUpperCase() ? ` e mudar o nome dele para "${nome}"` : '') : `criar no quadro ${s.cliente} - YAMB, lista Feed`;
         if (!confirm(`Enviar ao Trello?\n\n${nome}\nEtiqueta: ${fmt}\nMembros: ${mem.join(', ') || '—'}\n\nVai ${onde}. Dá para desfazer depois.`)) return;
         be.disabled = true; be.textContent = 'Enviando…';
         try { const r = await api('sugestoes/' + sid + '/enviar', { method: 'POST', body: { nome, desc, formato: fmt, membros: mem } }); toast(r.avisos && r.avisos.length ? 'Enviado, com avisos' : 'Enviado ao Trello'); }
