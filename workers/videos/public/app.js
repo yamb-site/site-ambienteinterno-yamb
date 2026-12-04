@@ -93,15 +93,18 @@
         <label class="campo" for="nUrl">Link do álbum ou da pasta</label>
         <div class="linha"><input type="url" id="nUrl" placeholder="https://photos.app.goo.gl/… ou https://drive.google.com/…" inputmode="url" autocomplete="off" required>
         <button class="bt pri" type="submit" id="nBt">Enviar</button></div>
+        <label class="campo" for="nCli" style="margin-top:10px">Cliente</label>
+        <select id="nCli"><option value="">Reconhecer pelo nome do álbum</option></select>
         <p class="erro" id="nErr" role="alert"></p>
       </form>
       ${faseAviso()}
       ${blocoTrello()}
       <h2 style="margin-bottom:10px">Enviados</h2><div class="lotes" id="lotes"><p class="mut">Carregando…</p></div>`;
     ligaTrello();
+    carregaClientes().then((cs) => { const el = $('nCli'); if (el) el.insertAdjacentHTML('beforeend', cs.map((c) => `<option>${esc(c.nome)}</option>`).join('')); });
     $('fNovo').onsubmit = async (e) => {
       e.preventDefault(); $('nErr').textContent = ''; $('nBt').disabled = true; $('nBt').textContent = 'Lendo o link…';
-      try { const r = await api('lotes', { method: 'POST', body: { url: $('nUrl').value.trim() } }); if (r.ja_existia) toast('Esse álbum já foi enviado'); location.hash = '#/lote/' + r.id; }
+      try { const r = await api('lotes', { method: 'POST', body: { url: $('nUrl').value.trim(), cliente: $('nCli').value } }); if (r.ja_existia) toast('Esse álbum já foi enviado'); location.hash = '#/lote/' + r.id; }
       catch (er) { $('nErr').textContent = er.message; $('nBt').disabled = false; $('nBt').textContent = 'Enviar'; }
     };
     const ls = await api('lotes');
@@ -168,11 +171,14 @@
     const l = d.lote, st = ST[l.status] || [l.status, ''];
     trilha(`<a href="#/">Álbuns</a><span aria-hidden="true">/</span><b>${esc(l.titulo || 'Álbum')}</b>`);
     const nv = d.itens.filter((x) => x.tipo === 'V').length, nf = d.itens.filter((x) => x.tipo === 'F').length, na = d.itens.length - nv - nf, eDrive = l.origem === 'drive';
-    const porSug = {}; d.itens.forEach((x) => (porSug[x.sugestao_id || ''] = porSug[x.sugestao_id || ''] || []).push(x));
+    const foraL = d.itens.filter((x) => x.fora), dentro = d.itens.filter((x) => !x.fora);
+    const porSug = {}; dentro.forEach((x) => (porSug[x.sugestao_id || ''] = porSug[x.sugestao_id || ''] || []).push(x));
     const soltos = (porSug[''] || []);
     const TIPO = { V: 'vídeo', F: 'foto', A: 'áudio' };
     const opc = (x) => `<option value="">Precisa de vocês</option>` + d.sugestoes.map((s) => `<option value="${s.id}"${s.id === x.sugestao_id ? ' selected' : ''}>${esc((s.titulo || 'Sem título').slice(0, 40))}</option>`).join('');
-    const itemHtml = (x) => `<div class="item ${x.papel || ''}">
+    const itemHtml = (x) => `<div class="item ${x.papel || ''}${x.fora ? ' fora' : ''}">
+      ${x.fora ? `<button class="tira volta" data-fora="${x.id}" data-v="0" aria-label="Devolver ${TIPO[x.tipo]} nº ${x.ordem} ao álbum" title="Devolver ao álbum">↺</button>`
+        : `<button class="tira" data-fora="${x.id}" data-v="1" aria-label="Tirar ${TIPO[x.tipo]} nº ${x.ordem} do álbum" title="Tirar do álbum (não baixa e não entra nos cards)">✕</button>`}
       <a class="thumb" href="${esc(x.link)}" target="_blank" rel="noopener noreferrer" aria-label="Abrir ${TIPO[x.tipo]} das ${hm(x.hora)} no ${eDrive ? 'Google Drive' : 'Google Fotos'}">
         ${x.tipo === 'A' ? '<span class="so-audio" aria-hidden="true">♪</span>' : `<img src="${esc(thumb(x))}" alt="" loading="lazy" referrerpolicy="no-referrer">`}
         ${x.papel ? `<span class="tag ${x.papel}">${PAPEL[x.papel]}</span>` : ''}
@@ -181,8 +187,8 @@
         ${x.nome ? `<span class="d nome-arq">${esc(x.nome)}</span>` : ''}
         ${x.descricao ? `<span class="d">${esc(x.descricao)}</span>` : ''}
         ${x.fala ? `<details><summary>Fala</summary>${esc(x.fala)}</details>` : ''}
-        <label class="sr" for="mv-${x.id}">Mover item ${x.ordem}</label>
-        <select id="mv-${x.id}" data-mover="${x.id}">${opc(x)}</select></div></div>`;
+        ${x.fora ? '<span class="d" style="color:var(--bad)">Tirado do álbum</span>' : `<label class="sr" for="mv-${x.id}">Mover item ${x.ordem}</label>
+        <select id="mv-${x.id}" data-mover="${x.id}">${opc(x)}</select>`}</div></div>`;
 
     let topo = `<div class="cab"><div><h1>${esc(l.titulo || 'Álbum sem nome')}</h1>
       <div class="meta">${nv} vídeos · ${nf} fotos${na ? ' · ' + na + ' áudios' : ''} · enviado em ${dataBr(l.criado_em)} · <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${eDrive ? 'abrir a pasta do Drive' : 'abrir o álbum'}</a></div></div>
@@ -238,7 +244,10 @@
         <p class="mut" style="margin:0 0 12px;font-size:12.5px">O agente não teve certeza do destino destes itens. Escolha o conteúdo de cada um.</p>
         <div class="itens">${soltos.sort((a, b) => a.ordem - b.ordem).map(itemHtml).join('')}</div></section>`;
     }
-    if (st[1] === 'trab' && !d.sugestoes.length) corpo += `<h2 style="margin:6px 0 10px">Itens do álbum</h2><div class="itens">${d.itens.map(itemHtml).join('')}</div>`;
+    if (st[1] === 'trab' && !d.sugestoes.length) corpo += `<h2 style="margin:6px 0 4px">Itens do álbum</h2>
+      <p class="mut" style="margin:0 0 12px;font-size:12.5px">Errou na seleção? Toque no <b>✕</b> para tirar o vídeo ou a foto: o Mac não baixa e o agente não usa. ${l.status === 'na_fila' ? 'O Mac só começa 2 minutos depois do envio.' : 'O que ainda não foi baixado é pulado.'}</p>
+      <div class="itens">${dentro.map(itemHtml).join('')}</div>`;
+    if (foraL.length) corpo += `<details class="fora-lista"><summary>Tirados do álbum · ${foraL.length}</summary><div class="itens">${foraL.map(itemHtml).join('')}</div></details>`;
 
     const rodape = `<div class="cab" style="margin-top:26px">${l.status === 'pronto' ? '<button class="bt" id="btNovoSug">Novo conteúdo</button>' : ''}
       <div class="bts">${d.sugestoes.some((s) => s.status === 'enviada') ? '<button class="bt" id="btDesfazLote">Desfazer envios do álbum</button>' : ''}${['pronto', 'erro'].includes(l.status) ? '<button class="bt" id="btRefazer">Assistir de novo</button>' : ''}<button class="bt" id="btArquivar">Arquivar</button></div></div>
@@ -251,6 +260,10 @@
   function liga(d) {
     const l = d.lote;
     const recarrega = () => telaLote(l.id).catch((e) => toast(e.message));
+    main.querySelectorAll('[data-fora]').forEach((b) => (b.onclick = async (e) => {
+      e.preventDefault(); b.disabled = true;
+      try { await api('itens/' + l.id + '/' + b.dataset.fora, { method: 'PATCH', body: { fora: b.dataset.v === '1' } }); toast(b.dataset.v === '1' ? 'Tirado do álbum' : 'Devolvido ao álbum'); recarrega(); } catch (er) { toast(er.message); b.disabled = false; }
+    }));
     main.querySelectorAll('[data-mover]').forEach((el) => (el.onchange = async () => {
       try { await api('itens/' + l.id + '/' + el.dataset.mover, { method: 'PATCH', body: { sugestao_id: el.value || null } }); toast('Item movido'); recarrega(); } catch (e) { toast(e.message); }
     }));
@@ -269,7 +282,7 @@
           art.querySelector('[data-copiar=nome]').disabled = !nome;
         } catch (e) { toast(e.message); }
       }));
-      if (art.hasAttribute('data-travado')) art.querySelectorAll('[data-campo], [data-mover]').forEach((el) => { el.disabled = true; el.title = 'Já está no Trello. Use "Desfazer envio" para mudar.'; });
+      if (art.hasAttribute('data-travado')) art.querySelectorAll('[data-campo], [data-mover], [data-fora]').forEach((el) => { el.disabled = true; el.title = 'Já está no Trello. Use "Desfazer envio" para mudar.'; });
       art.querySelectorAll('[data-st]').forEach((b) => (b.onclick = async () => {
         try { await api('sugestoes/' + sid, { method: 'PATCH', body: { status: b.dataset.st } }); recarrega(); } catch (e) { toast(e.message); }
       }));

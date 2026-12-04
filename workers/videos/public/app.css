@@ -143,3 +143,10 @@ input:focus,select:focus{border-color:var(--gold);outline:none}
 .trello-con .manual summary{cursor:pointer;font-weight:400;color:var(--mut)}
 .cli-lote{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin:0 0 16px;font-size:13px}
 .cli-lote select{min-width:240px}
+.item{position:relative}
+.tira{position:absolute;right:6px;top:6px;z-index:2;width:30px;height:30px;border-radius:50%;border:1px solid rgba(247,228,206,.35);background:rgba(18,13,8,.82);color:var(--bone);font-size:14px;line-height:1;cursor:pointer}
+.tira:hover,.tira:focus-visible{background:var(--bad);color:#1a120b;border-color:var(--bad)}
+.tira.volta:hover,.tira.volta:focus-visible{background:var(--ok);border-color:var(--ok)}
+.item.fora .thumb{opacity:.35;filter:grayscale(1)}
+.fora-lista{margin:18px 0}.fora-lista summary{cursor:pointer;color:var(--mut);font-size:13px;margin-bottom:10px}
+#nCli{max-width:360px}

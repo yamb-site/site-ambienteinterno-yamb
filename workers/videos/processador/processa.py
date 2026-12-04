@@ -108,6 +108,14 @@ def prepara(lote):
     videos = [x for x in itens if x['tipo'] in ('V', 'A')]  # A = áudio gravado à parte (Drive): só a fala
     fotos = [x for x in itens if x['tipo'] == 'F']
     FF = ffmpeg()
+    fora = {'ids': set(), 'em': 0}
+    def tirado(x):  # a direção pode tirar itens (o X na tela) enquanto o Mac trabalha: confere antes de cada download
+        if time.time() - fora['em'] > 20:
+            try:
+                fora['ids'], fora['em'] = set(api('lote/%s/fora' % lid)), time.time()
+            except Exception:
+                pass
+        return x['id'] in fora['ids']
     api('lote/%s/estado' % lid, {'status': 'preparando', 'etapa': 'Baixando e ouvindo os vídeos', 'feitos': 0, 'total': len(videos)})
     def corta(x):
         """Baixa um vídeo/áudio, tira o som (wav) e os 8 quadros, e apaga o arquivo. Roda 3 ao mesmo tempo."""
@@ -117,6 +125,8 @@ def prepara(lote):
         wav = os.path.join(pasta, 'v%03d.wav' % n)
         if (os.path.exists(mosaico) or audio) and x.get('fala') is not None:
             return x, None, x.get('dur')
+        if tirado(x):
+            return x, None, None
         mov = os.path.join(pasta, 'v%03d.mov' % n)
         try:
             baixa(x.get('baixar') or x['base'] + '=dv', mov)
@@ -138,6 +148,8 @@ def prepara(lote):
     with ThreadPoolExecutor(max_workers=3) as pool:
         for fut in as_completed([pool.submit(corta, x) for x in videos]):
             x, wav, dur = fut.result()
+            if tirado(x):
+                x['fora'] = True
             if wav:  # a transcrição roda uma por vez, enquanto os próximos baixam
                 fala = x['fala'] if x.get('fala') is not None else (ouve(wav) if os.path.exists(wav) else '')
                 if os.path.exists(wav):
@@ -147,6 +159,7 @@ def prepara(lote):
             feitos += 1
             api('lote/%s/estado' % lid, {'status': 'preparando', 'etapa': 'Baixando e ouvindo os vídeos', 'feitos': feitos, 'total': len(videos)})
             print('video', x['ordem'], x.get('dur'), (x.get('fala') or '')[:80], flush=True)
+    fotos = [x for x in fotos if not tirado(x)]
     for x in fotos:
         dest = os.path.join(pasta, 'f%03d.jpg' % x['ordem'])
         if not os.path.exists(dest):
@@ -154,6 +167,7 @@ def prepara(lote):
             rotula(dest, 'n%d' % x['ordem'])
     folha_fotos(pasta, fotos)
     TIPO = {'V': 'video', 'F': 'foto', 'A': 'audio'}
+    itens = [x for x in itens if not x.get('fora') and not tirado(x)]
     manifesto = [{'n': x['ordem'], 'id': x['id'], 'tipo': TIPO[x['tipo']], 'nome': x.get('nome'), 'hora': x['hora'], 'dur': x.get('dur'), 'fala': x.get('fala'),
                   'arquivo': None if x['tipo'] == 'A' else ('v%03d.jpg' if x['tipo'] == 'V' else 'f%03d.jpg') % x['ordem']} for x in itens]
     json.dump({'lote': lid, 'titulo': lote.get('titulo'), 'cliente': lote.get('cliente'), 'social': lote.get('social'), 'clientes_interno': lote.get('clientes_interno'), 'itens': manifesto}, open(os.path.join(pasta, 'lote.json'), 'w'), ensure_ascii=False, indent=1)
@@ -202,6 +216,8 @@ def main():
             pasta = os.path.join(LOTES, lote['id'])
             if lote['status'] == 'analisando' and os.path.isdir(pasta) and not os.path.exists(os.path.join(pasta, 'planejamento.json')):
                 guarda_planejamento(lote['id'], pasta)
+            if lote['status'] == 'na_fila' and time.time() * 1000 - (lote.get('criado_em') or 0) < 120000:
+                continue  # 2 minutos para a direção tirar (X) o que não serve antes de baixar
             if lote['status'] in ('na_fila', 'preparando'):
                 try:
                     prepara(lote)
