@@ -1,6 +1,6 @@
 """Processador do agente de vídeos (roda no Mac).
 
-Pega na fila de videos.yamb.com.br os álbuns enviados, baixa cada vídeo UMA vez, tira a fala (Whisper, no próprio Mac)
+Pega na fila de videos.yamb.com.br os álbuns (Google Fotos) e pastas (Google Drive) enviados, baixa cada vídeo UMA vez, tira a fala (Whisper, no próprio Mac)
 e 8 quadros espalhados (mosaico), e apaga o vídeo na hora. As fotos viram miniaturas. No fim, o lote fica
 "analisando": o Claude assiste o material (analisa.md) e devolve as sugestões ao site.
 
@@ -85,32 +85,36 @@ def prepara(lote):
     pasta = os.path.join(LOTES, lid)
     os.makedirs(pasta, exist_ok=True)
     itens = lote['itens']
-    videos = [x for x in itens if x['tipo'] == 'V']
+    videos = [x for x in itens if x['tipo'] in ('V', 'A')]  # A = áudio gravado à parte (Drive): só a fala
     fotos = [x for x in itens if x['tipo'] == 'F']
     FF = ffmpeg()
     api('lote/%s/estado' % lid, {'status': 'preparando', 'etapa': 'Baixando e ouvindo os vídeos', 'feitos': 0, 'total': len(videos)})
     feitos = 0
     for x in videos:
         n = x['ordem']
+        audio = x['tipo'] == 'A'
         mosaico = os.path.join(pasta, 'v%03d.jpg' % n)
-        if not (os.path.exists(mosaico) and x.get('fala') is not None):
+        pronto = os.path.exists(mosaico) or audio
+        if not (pronto and x.get('fala') is not None):
             mov = os.path.join(pasta, 'v%03d.mov' % n)
             wav = os.path.join(pasta, 'v%03d.wav' % n)
             try:
-                baixa(x['base'] + '=dv', mov)
+                baixa(x.get('baixar') or x['base'] + '=dv', mov)
                 info = subprocess.run([FF, '-i', mov], capture_output=True, text=True).stderr
                 m = re.search(r'Duration: (\d+):(\d+):([\d.]+)', info)
                 dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else (x.get('dur') or 1)
                 subprocess.run([FF, '-y', '-loglevel', 'error', '-i', mov, '-vn', '-ac', '1', '-ar', '16000', wav], check=True)
-                fps = 8 / max(dur, 1)
-                subprocess.run([FF, '-y', '-loglevel', 'error', '-i', mov, '-vf', 'fps=%.4f,scale=270:-2,tile=4x2' % fps, '-frames:v', '1', mosaico], check=True)
+                if not audio:
+                    fps = 8 / max(dur, 1)
+                    subprocess.run([FF, '-y', '-loglevel', 'error', '-i', mov, '-vf', 'fps=%.4f,scale=270:-2,tile=4x2' % fps, '-frames:v', '1', mosaico], check=True)
             finally:
                 if os.path.exists(mov):
                     os.remove(mov)  # o vídeo nunca fica guardado
             fala = x['fala'] if x.get('fala') is not None else (ouve(wav) if os.path.exists(wav) else '')
             if os.path.exists(wav):
                 os.remove(wav)
-            rotula(mosaico, 'n%d' % n)
+            if not audio:
+                rotula(mosaico, 'n%d' % n)
             x['fala'], x['dur'] = fala, round(dur, 1)
             api('lote/%s/itens' % lid, {'itens': [{'id': x['id'], 'dur': x['dur'], 'fala': fala}]})
         feitos += 1
@@ -119,11 +123,12 @@ def prepara(lote):
     for x in fotos:
         dest = os.path.join(pasta, 'f%03d.jpg' % x['ordem'])
         if not os.path.exists(dest):
-            baixa(x['base'] + '=w480-h480', dest)
+            baixa(x.get('baixar') or x['base'] + '=w480-h480', dest)
             rotula(dest, 'n%d' % x['ordem'])
     folha_fotos(pasta, fotos)
-    manifesto = [{'n': x['ordem'], 'id': x['id'], 'tipo': 'video' if x['tipo'] == 'V' else 'foto', 'hora': x['hora'], 'dur': x.get('dur'),
-                  'fala': x.get('fala'), 'arquivo': ('v%03d.jpg' if x['tipo'] == 'V' else 'f%03d.jpg') % x['ordem']} for x in itens]
+    TIPO = {'V': 'video', 'F': 'foto', 'A': 'audio'}
+    manifesto = [{'n': x['ordem'], 'id': x['id'], 'tipo': TIPO[x['tipo']], 'nome': x.get('nome'), 'hora': x['hora'], 'dur': x.get('dur'), 'fala': x.get('fala'),
+                  'arquivo': None if x['tipo'] == 'A' else ('v%03d.jpg' if x['tipo'] == 'V' else 'f%03d.jpg') % x['ordem']} for x in itens]
     json.dump({'lote': lid, 'titulo': lote.get('titulo'), 'itens': manifesto}, open(os.path.join(pasta, 'lote.json'), 'w'), ensure_ascii=False, indent=1)
     api('lote/%s/estado' % lid, {'status': 'analisando', 'etapa': 'Esperando o agente assistir', 'feitos': len(videos), 'total': len(videos)})
     print('lote pronto para análise:', pasta, flush=True)

@@ -4,8 +4,8 @@
   const main = $('conteudo');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const DIAS = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
-  const PAPEL = { principal: 'Principal', alternativo: 'Alternativo', apoio: 'Apoio', falso: 'Não entra', foto: 'Foto' };
-  const ORDEM_PAPEL = { principal: 0, alternativo: 1, apoio: 2, foto: 3, falso: 4 };
+  const PAPEL = { principal: 'Principal', alternativo: 'Alternativo', apoio: 'Apoio', falso: 'Não entra', foto: 'Foto', audio: 'Áudio' };
+  const ORDEM_PAPEL = { principal: 0, alternativo: 1, audio: 2, apoio: 3, foto: 4, falso: 5 };
   const ST = { na_fila: ['Na fila', 'trab'], preparando: ['Baixando e ouvindo', 'trab'], analisando: ['Assistindo', 'trab'], pronto: ['Pronto para conferir', 'ok'], erro: ['Deu erro', 'ruim'] };
   let eu = null, timer = null;
 
@@ -38,24 +38,26 @@
   function membros(s, itens) {
     const usa = itens.filter((x) => x.papel !== 'falso'), m = [];
     if (s.social) m.push(s.social);
-    if (usa.some((x) => x.tipo === 'V')) m.push('Baka Films');
+    if (usa.some((x) => x.tipo !== 'F')) m.push('Baka Films');
     if (usa.some((x) => x.tipo === 'F')) m.push('Marcus');
     return m;
   }
   function formatoPadrao(itens) {
     const usa = itens.filter((x) => x.papel !== 'falso');
-    if (usa.some((x) => x.tipo === 'V')) return 'REELS';
+    if (usa.some((x) => x.tipo !== 'F')) return 'REELS';
     return usa.length > 1 ? 'FEED' : 'Post único';
   }
   /* descrição do card, do jeito que vocês sobem */
   function descricao(itens) {
     const usa = itens.filter((x) => x.papel !== 'falso').sort((a, b) => ORDEM_PAPEL[a.papel] - ORDEM_PAPEL[b.papel] || a.ordem - b.ordem);
     if (!usa.length) return '';
-    const vids = usa.filter((x) => x.tipo === 'V'), fotos = usa.filter((x) => x.tipo === 'F');
-    const pri = vids.find((x) => x.papel === 'principal') || vids[0] || fotos[0];
+    const vids = usa.filter((x) => x.tipo === 'V'), fotos = usa.filter((x) => x.tipo === 'F'), auds = usa.filter((x) => x.tipo === 'A');
+    const pri = vids.find((x) => x.papel === 'principal') || vids[0] || fotos[0] || auds[0];
     const l = ['LINK PARA EDITAR - ' + pri.link];
     const alt = vids.filter((x) => x !== pri && x.papel === 'alternativo'), apo = vids.filter((x) => x !== pri && x.papel !== 'alternativo');
     if (alt.length) l.push('', 'TAKE ALTERNATIVO', ...alt.map((x) => x.link));
+    const au = auds.filter((x) => x !== pri);
+    if (au.length) l.push('', 'ÁUDIO', ...au.map((x) => x.link));
     if (apo.length) l.push('', 'APOIO (IMAGENS SEM FALA)', ...apo.map((x) => x.link));
     const fs = fotos.filter((x) => x !== pri);
     if (fs.length) l.push('', 'FOTOS', ...fs.map((x) => x.link));
@@ -85,17 +87,17 @@
   async function telaInicio() {
     trilha('');
     main.innerHTML = `<h1>Álbuns de gravação</h1>
-      <p class="mut" style="margin:0">Cole o link do álbum compartilhado do Google Fotos. O agente assiste cada vídeo e separa por conteúdo.</p>
+      <p class="mut" style="margin:0">Cole o link do álbum compartilhado do Google Fotos ou da pasta compartilhada do Google Drive. O agente assiste cada vídeo e separa por conteúdo.</p>
       <form class="novo" id="fNovo">
-        <label class="campo" for="nUrl">Link do álbum</label>
-        <div class="linha"><input type="url" id="nUrl" placeholder="https://photos.app.goo.gl/…" inputmode="url" autocomplete="off" required>
+        <label class="campo" for="nUrl">Link do álbum ou da pasta</label>
+        <div class="linha"><input type="url" id="nUrl" placeholder="https://photos.app.goo.gl/… ou https://drive.google.com/…" inputmode="url" autocomplete="off" required>
         <button class="bt pri" type="submit" id="nBt">Enviar</button></div>
         <p class="erro" id="nErr" role="alert"></p>
       </form>
       ${faseAviso()}
       <h2 style="margin-bottom:10px">Enviados</h2><div class="lotes" id="lotes"><p class="mut">Carregando…</p></div>`;
     $('fNovo').onsubmit = async (e) => {
-      e.preventDefault(); $('nErr').textContent = ''; $('nBt').disabled = true; $('nBt').textContent = 'Lendo o álbum…';
+      e.preventDefault(); $('nErr').textContent = ''; $('nBt').disabled = true; $('nBt').textContent = 'Lendo o link…';
       try { const r = await api('lotes', { method: 'POST', body: { url: $('nUrl').value.trim() } }); if (r.ja_existia) toast('Esse álbum já foi enviado'); location.hash = '#/lote/' + r.id; }
       catch (er) { $('nErr').textContent = er.message; $('nBt').disabled = false; $('nBt').textContent = 'Enviar'; }
     };
@@ -103,13 +105,13 @@
     $('lotes').innerHTML = ls.length ? ls.map((l) => {
       const st = ST[l.status] || [l.status, ''];
       return `<a class="lote-l" href="#/lote/${l.id}"><div><div class="tit">${esc(l.titulo || 'Álbum sem nome')}</div>
-        <div class="meta">${l.videos} vídeos · ${l.fotos} fotos · enviado em ${dataBr(l.criado_em)}</div></div>
+        <div class="meta">${l.origem === 'drive' ? 'Drive · ' : ''}${l.videos} vídeos · ${l.fotos} fotos${l.audios ? ' · ' + l.audios + ' áudios' : ''} · enviado em ${dataBr(l.criado_em)}</div></div>
         <div class="dir"><span class="st ${st[1]}">${st[0]}</span>${l.status === 'pronto' ? `<span class="meta">${l.conteudos} conteúdo(s)${l.soltos ? ' · ' + l.soltos + ' sem destino' : ''}</span>` : ''}</div></a>`;
     }).join('') : '<p class="vazio">Nenhum álbum enviado ainda.</p>';
     agenda(() => location.hash === '#/' && ls.some((l) => ST[l.status] && ST[l.status][1] === 'trab') && telaInicio());
   }
   const faseAviso = () => `<p class="aviso-fase"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
-    <span>${eu && eu.trello ? '<b>Confira antes de aprovar:</b> só vai para o Trello o que vocês aprovarem, e cada envio pode ser desfeito. Nada muda no Google Fotos.'
+    <span>${eu && eu.trello ? '<b>Confira antes de aprovar:</b> só vai para o Trello o que vocês aprovarem, e cada envio pode ser desfeito. Nada muda no Google Fotos nem no Drive.'
       : '<b>O Trello ainda não está conectado:</b> por enquanto nada é enviado. Confira, ajuste e use <b>Copiar</b> para colar no card.'}</span></p>`;
 
   function agenda(fn) { clearTimeout(timer); timer = setTimeout(fn, 15000); }
@@ -127,23 +129,25 @@
     const d = await api('lotes/' + id);
     const l = d.lote, st = ST[l.status] || [l.status, ''];
     trilha(`<a href="#/">Álbuns</a><span aria-hidden="true">/</span><b>${esc(l.titulo || 'Álbum')}</b>`);
-    const nv = d.itens.filter((x) => x.tipo === 'V').length, nf = d.itens.length - nv;
+    const nv = d.itens.filter((x) => x.tipo === 'V').length, nf = d.itens.filter((x) => x.tipo === 'F').length, na = d.itens.length - nv - nf, eDrive = l.origem === 'drive';
     const porSug = {}; d.itens.forEach((x) => (porSug[x.sugestao_id || ''] = porSug[x.sugestao_id || ''] || []).push(x));
     const soltos = (porSug[''] || []);
+    const TIPO = { V: 'vídeo', F: 'foto', A: 'áudio' };
     const opc = (x) => `<option value="">Precisa de vocês</option>` + d.sugestoes.map((s) => `<option value="${s.id}"${s.id === x.sugestao_id ? ' selected' : ''}>${esc((s.titulo || 'Sem título').slice(0, 40))}</option>`).join('');
     const itemHtml = (x) => `<div class="item ${x.papel || ''}">
-      <a class="thumb" href="${esc(x.link)}" target="_blank" rel="noopener noreferrer" aria-label="Abrir ${x.tipo === 'V' ? 'vídeo' : 'foto'} das ${hm(x.hora)} no Google Fotos">
-        <img src="${esc(thumb(x))}" alt="" loading="lazy" referrerpolicy="no-referrer">
+      <a class="thumb" href="${esc(x.link)}" target="_blank" rel="noopener noreferrer" aria-label="Abrir ${TIPO[x.tipo]} das ${hm(x.hora)} no ${eDrive ? 'Google Drive' : 'Google Fotos'}">
+        ${x.tipo === 'A' ? '<span class="so-audio" aria-hidden="true">♪</span>' : `<img src="${esc(thumb(x))}" alt="" loading="lazy" referrerpolicy="no-referrer">`}
         ${x.papel ? `<span class="tag ${x.papel}">${PAPEL[x.papel]}</span>` : ''}
-        ${x.tipo === 'V' ? `<span class="dur">${durTxt(x.dur)}</span>` : ''}</a>
-      <div class="item-txt"><span class="h">${x.tipo === 'V' ? 'Vídeo' : 'Foto'} · ${hm(x.hora)} · nº ${x.ordem}</span>
+        ${x.tipo !== 'F' && x.dur ? `<span class="dur">${durTxt(x.dur)}</span>` : ''}</a>
+      <div class="item-txt"><span class="h">${TIPO[x.tipo][0].toUpperCase() + TIPO[x.tipo].slice(1)} · ${hm(x.hora)} · nº ${x.ordem}</span>
+        ${x.nome ? `<span class="d nome-arq">${esc(x.nome)}</span>` : ''}
         ${x.descricao ? `<span class="d">${esc(x.descricao)}</span>` : ''}
         ${x.fala ? `<details><summary>Fala</summary>${esc(x.fala)}</details>` : ''}
         <label class="sr" for="mv-${x.id}">Mover item ${x.ordem}</label>
         <select id="mv-${x.id}" data-mover="${x.id}">${opc(x)}</select></div></div>`;
 
     let topo = `<div class="cab"><div><h1>${esc(l.titulo || 'Álbum sem nome')}</h1>
-      <div class="meta">${nv} vídeos · ${nf} fotos · enviado em ${dataBr(l.criado_em)} · <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">abrir o álbum</a></div></div>
+      <div class="meta">${nv} vídeos · ${nf} fotos${na ? ' · ' + na + ' áudios' : ''} · enviado em ${dataBr(l.criado_em)} · <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${eDrive ? 'abrir a pasta do Drive' : 'abrir o álbum'}</a></div></div>
       <div class="bts"><span class="st ${st[1]}">${st[0]}</span></div></div>`;
     if (l.incompleto) topo += `<p class="aviso-fase"><span>Este álbum é grande e o Google mostrou só a primeira parte. Os itens que faltam não entraram.</span></p>`;
     if (st[1] === 'trab') {
@@ -163,7 +167,7 @@
         return `<article class="sug ${s.status}" data-sug="${s.id}" aria-labelledby="t-${s.id}"${trava(s) ? ' data-travado' : ''}>
           <div class="sug-cab"><span class="cert ${s.certeza}">Certeza ${s.certeza === 'media' ? 'média' : s.certeza}</span>
             <span class="cli">${esc(s.cliente || 'Cliente não identificado')}</span>
-            <span class="mut" style="font-size:12px">${its.filter((x) => x.tipo === 'V').length} vídeo(s) · ${its.filter((x) => x.tipo === 'F').length} foto(s)</span>
+            <span class="mut" style="font-size:12px">${its.filter((x) => x.tipo === 'V').length} vídeo(s) · ${its.filter((x) => x.tipo === 'F').length} foto(s)${its.some((x) => x.tipo === 'A') ? ' · ' + its.filter((x) => x.tipo === 'A').length + ' áudio(s)' : ''}</span>
             <div class="bts">${botoes(s)}</div></div>
           ${s.status === 'enviada' ? `<p class="enviado">No Trello${s.trello_novo ? '' : ' (link colocado no card do planejamento)'}: <a href="${esc(s.trello_url)}" target="_blank" rel="noopener noreferrer">${esc(s.envio_nome || 'abrir o card')}</a></p>` : ''}
           ${s.envio_erro ? `<p class="${s.status === 'enviada' ? 'atencao' : 'falhou'}" role="alert">${s.status === 'enviada' ? '' : '<b>Não foi para o Trello.</b> '}${esc(s.envio_erro)}</p>` : ''}

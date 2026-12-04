@@ -1,5 +1,5 @@
 /* Agente de vídeos YAMB — servidor (Worker yamb-videos, videos.yamb.com.br).
-   Recebe o link de um álbum compartilhado do Google Fotos, lê os itens e guarda tudo como texto no D1.
+   Recebe o link de um álbum compartilhado do Google Fotos (ou de uma pasta compartilhada do Google Drive), lê os itens e guarda tudo como texto no D1.
    O trabalho pesado (baixar, ouvir, tirar quadros) roda no Mac (processador/), e quem assiste e separa é o Claude.
    Fase 1: SÓ CONFERÊNCIA. Nada é gravado no Trello e nada é alterado no Google Fotos.
    Login: mesmo usuário e senha do interno, mas só a direção (Gabriel, Yasmim, Vitória). */
@@ -7,7 +7,7 @@ import { EQUIPE, GESTAO } from '../../quadros/src/equipe.js';
 import { trelloLigado, enviaCard, desfazCard } from './trello.js';
 
 const DIA = 864e5, SESSAO_DIAS = 30;
-const PAPEIS = ['principal', 'alternativo', 'apoio', 'falso', 'foto'];
+const PAPEIS = ['principal', 'alternativo', 'apoio', 'falso', 'foto', 'audio'];
 const FORMATOS = ['REELS', 'Post único', 'STORY', 'FEED'];
 
 
@@ -43,6 +43,41 @@ const hist = (env, lote, quem, acao) => env.DB.prepare('INSERT INTO historico (l
 /* ---------- Google Fotos: leitura do álbum compartilhado (só leitura, sem login) ---------- */
 function linkValido(u) {
   try { const x = new URL(u); return x.protocol === 'https:' && (x.hostname === 'photos.app.goo.gl' || (x.hostname === 'photos.google.com' && x.pathname.startsWith('/share/'))); } catch (e) { return false; }
+}
+/* ---------- Google Drive: pasta compartilhada por link (só leitura, sem login) ---------- */
+function pastaDrive(u) { // devolve o id da pasta, ou null
+  try {
+    const x = new URL(u); if (x.protocol !== 'https:' || x.hostname !== 'drive.google.com') return null;
+    const m = /\/folders\/([A-Za-z0-9_-]{10,})/.exec(x.pathname); if (m) return m[1];
+    const id = x.searchParams.get('id'); return x.pathname === '/open' && /^[A-Za-z0-9_-]{10,}$/.test(id || '') ? id : null;
+  } catch (e) { return null; }
+}
+const TZ_BR = -3 * 3600e3;
+function leDrive(html) {
+  const m = /window\['_DRIVE_ivd'\] = '((?:[^'\\]|\\.)*)'/.exec(html); if (!m) return null;
+  let d; try { d = JSON.parse(m[1].replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\\//g, '/')); } catch (e) { return null; }
+  const titulo = ((/<title>([^<]*)<\/title>/.exec(html) || [])[1] || '').replace(/ - Google Drive$/, '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+  return { titulo, arquivos: (d[0] || []).map((it) => ({ id: it[0], nome: it[2], tipo: it[3], em: it[9] })), incompleto: !!d[1] };
+}
+async function buscaDrive(pid) {
+  const pega = async (id) => {
+    const r = await fetch('https://drive.google.com/drive/folders/' + id, { headers: { 'user-agent': 'Mozilla/5.0', 'accept-language': 'pt-BR,pt;q=0.9' } });
+    return r.ok && /^https:\/\/drive\.google\.com\//.test(r.url || 'https://drive.google.com/') ? leDrive(await r.text()) : null;
+  };
+  const raiz = await pega(pid);
+  if (!raiz) return { erro: 'Não consegui abrir essa pasta do Drive. Compartilhe como "Qualquer pessoa com o link".' };
+  let arqs = raiz.arquivos, incompleto = raiz.incompleto, sub = 0;
+  for (let k = 0; k < arqs.length && sub < 15; k++) { // entra nas subpastas (até 15)
+    const a = arqs[k]; if (a.tipo !== 'application/vnd.google-apps.folder') continue;
+    sub++; const f = await pega(a.id); if (!f) continue;
+    incompleto = incompleto || f.incompleto;
+    arqs.push(...f.arquivos.map((x) => ({ ...x, nome: a.nome + ' / ' + x.nome })));
+  }
+  const tipo = (t) => (/^video\//.test(t) ? 'V' : /^image\//.test(t) ? 'F' : /^audio\//.test(t) ? 'A' : null);
+  const itens = arqs.filter((x) => x.id && tipo(x.tipo)).map((x) => ({ id: x.id, tipo: tipo(x.tipo), nome: x.nome, em: x.em || 0, hora: horaLocal(x.em || 0, TZ_BR), dur: null, base: 'https://lh3.googleusercontent.com/d/' + x.id }));
+  if (!itens.length) return { erro: 'A pasta não tem vídeos, fotos nem áudios.' };
+  itens.sort((x, y) => x.em - y.em || String(x.nome).localeCompare(y.nome)).forEach((x, k) => { x.ordem = k + 1; });
+  return { albumId: pid, chave: '', titulo: raiz.titulo, itens, incompleto, origem: 'drive' };
 }
 const horaLocal = (ms, tz) => new Date(ms + (tz || 0)).toISOString().slice(11, 19);
 
@@ -80,7 +115,9 @@ async function buscaAlbum(url) {
   if (!al.itens.length) return { erro: 'O álbum está vazio.' };
   return al;
 }
-const linkItem = (l, id) => `https://photos.google.com/share/${l.album_id}/photo/${id}?key=${l.chave}`;
+const linkItem = (l, id) => (l.origem === 'drive' ? `https://drive.google.com/file/d/${id}/view` : `https://photos.google.com/share/${l.album_id}/photo/${id}?key=${l.chave}`);
+/* de onde o Mac baixa cada item (vídeo inteiro / áudio inteiro / foto pequena) */
+const baixarItem = (l, x) => (l.origem === 'drive' ? (x.tipo === 'F' ? x.base + '=w480-h480' : `https://drive.usercontent.google.com/download?id=${x.id}&export=download&confirm=t`) : x.base + (x.tipo === 'V' ? '=dv' : '=w480-h480'));
 
 async function loteCompleto(env, id) {
   const l = await um(env, 'SELECT * FROM lotes WHERE id=?', id);
@@ -94,17 +131,18 @@ async function loteCompleto(env, id) {
 }
 
 async function novoLote(env, url0, quem) {
-  if (!linkValido(url0)) return { erro: 'Cole o link de um álbum compartilhado do Google Fotos (photos.app.goo.gl/… ou photos.google.com/share/…).' };
-  const al = await buscaAlbum(url0);
+  const pid = pastaDrive(url0);
+  if (!pid && !linkValido(url0)) return { erro: 'Cole o link de um álbum compartilhado do Google Fotos (photos.app.goo.gl/…) ou de uma pasta compartilhada do Google Drive (drive.google.com/drive/folders/…).' };
+  const al = pid ? await buscaDrive(pid) : await buscaAlbum(url0);
   if (al.erro) return al;
   const ja = await um(env, 'SELECT id FROM lotes WHERE album_id=? AND arquivado=0', al.albumId);
   if (ja) return { id: ja.id, ja_existia: true };
   const id = novoId(), t = agora();
-  const st = [env.DB.prepare('INSERT INTO lotes (id, album_id, chave, url, titulo, criado_por, criado_em, total, incompleto, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?)')
-    .bind(id, al.albumId, al.chave, url0, txt(al.titulo, 200), quem, t, al.itens.filter((x) => x.tipo === 'V').length, al.incompleto ? 1 : 0, t),
+  const st = [env.DB.prepare('INSERT INTO lotes (id, album_id, chave, url, titulo, criado_por, criado_em, total, incompleto, atualizado_em, origem) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(id, al.albumId, al.chave, url0, txt(al.titulo, 200), quem, t, al.itens.filter((x) => x.tipo !== 'F').length, al.incompleto ? 1 : 0, t, al.origem || 'fotos'),
     hist(env, id, quem, 'enviou o álbum (' + al.itens.length + ' itens)')];
-  al.itens.forEach((x) => st.push(env.DB.prepare('INSERT INTO itens (id, lote_id, ordem, tipo, em, hora, dur, base, larg, alt) VALUES (?,?,?,?,?,?,?,?,?,?)')
-    .bind(x.id, id, x.ordem, x.tipo, x.em, x.hora, x.dur, x.base, x.larg || null, x.alt || null)));
+  al.itens.forEach((x) => st.push(env.DB.prepare('INSERT INTO itens (id, lote_id, ordem, tipo, em, hora, dur, base, larg, alt, nome) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(x.id, id, x.ordem, x.tipo, x.em, x.hora, x.dur, x.base, x.larg || null, x.alt || null, x.nome ? txt(x.nome, 200) : null)));
   await env.DB.batch(st);
   return { id };
 }
@@ -116,7 +154,7 @@ async function proc(req, env, p) {
   if (p[1] === 'fila' && m === 'GET') {
     const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND status IN ('na_fila','preparando','analisando') ORDER BY criado_em");
     const out = [];
-    for (const l of ls) out.push({ ...l, itens: (await todos(env, 'SELECT id, ordem, tipo, hora, dur, base, fala FROM itens WHERE lote_id=? ORDER BY ordem', l.id)).map((x) => ({ ...x, link: linkItem(l, x.id) })) });
+    for (const l of ls) out.push({ ...l, itens: (await todos(env, 'SELECT id, ordem, tipo, hora, dur, base, fala, nome FROM itens WHERE lote_id=? ORDER BY ordem', l.id)).map((x) => ({ ...x, link: linkItem(l, x.id), baixar: baixarItem(l, x) })) });
     return json(out);
   }
   if (p[1] === 'novo' && m === 'POST') { // o Claude também pode enviar um álbum colado no chat
@@ -187,7 +225,7 @@ async function api(req, env, url) {
   if (p[0] === 'eu') return json({ quem, nome: EQUIPE[quem].nome, foto: EQUIPE[quem].foto, trello: trelloLigado(env) });
 
   if (p[0] === 'lotes' && !p[1] && m === 'GET') {
-    return json(await todos(env, `SELECT l.*, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='V') AS videos, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='F') AS fotos,
+    return json(await todos(env, `SELECT l.*, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='V') AS videos, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='A') AS audios, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='F') AS fotos,
       (SELECT count(*) FROM sugestoes s WHERE s.lote_id=l.id) AS conteudos, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.sugestao_id IS NULL) AS soltos
       FROM lotes l WHERE l.arquivado=0 ORDER BY l.criado_em DESC LIMIT 100`));
   }
@@ -235,7 +273,8 @@ async function api(req, env, url) {
     const membros = (Array.isArray(corpo.membros) ? corpo.membros : []).map((x) => txt(x, 80)).filter(Boolean).slice(0, 6);
     // o que vai para o Trello tem de ser exatamente o que foi conferido: data, título e links deste álbum
     if (!s.data || !nome.startsWith(s.data + ' ') || !nome.endsWith(s.titulo || '')) return erro('Digite a data antes de aprovar.');
-    if (!desc.startsWith('LINK PARA EDITAR - https://photos.google.com/share/' + l.album_id + '/')) return erro('A descrição não bate com este álbum.');
+    const pri = (/^LINK PARA EDITAR - (\S+)/.exec(desc) || [])[1], ids = await todos(env, 'SELECT id FROM itens WHERE lote_id=?', l.id);
+    if (!pri || !ids.some((x) => linkItem(l, x.id) === pri)) return erro('A descrição não bate com este álbum.');
     if (!s.cliente) return erro('Diga o cliente antes de aprovar.');
     if (!formato) return erro('Escolha o formato.');
     // trava: se duas pessoas aprovarem ao mesmo tempo, só um card é criado
@@ -276,7 +315,7 @@ async function api(req, env, url) {
     if (sid && !destino) return erro('Conteúdo não encontrado.', 404);
     const origem = x.sugestao_id ? await um(env, 'SELECT status FROM sugestoes WHERE id=?', x.sugestao_id) : null;
     if ([destino, origem].some((q) => q && ['enviada', 'enviando'].includes(q.status))) return erro('Esse conteúdo já está no Trello. Use "Desfazer envio" antes de mexer nos itens.');
-    const papel = sid ? (PAPEIS.includes(corpo.papel) ? corpo.papel : x.tipo === 'F' ? 'foto' : 'apoio') : null;
+    const papel = sid ? (PAPEIS.includes(corpo.papel) ? corpo.papel : x.tipo === 'F' ? 'foto' : x.tipo === 'A' ? 'audio' : 'apoio') : null;
     await env.DB.batch([env.DB.prepare('UPDATE itens SET sugestao_id=?, papel=? WHERE lote_id=? AND id=?').bind(sid, papel, p[1], p[2]),
       hist(env, p[1], quem, 'moveu o item ' + x.ordem + (sid ? '' : ' para "precisa de vocês"'))]);
     return json({ ok: true });
