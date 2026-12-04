@@ -1,0 +1,237 @@
+/* Vídeos YAMB — tela (videos.yamb.com.br). Fase 1: conferência. Nada vai para o Trello daqui. */
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const main = $('conteudo');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const DIAS = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
+  const PAPEL = { principal: 'Principal', alternativo: 'Alternativo', apoio: 'Apoio', falso: 'Não entra', foto: 'Foto' };
+  const ORDEM_PAPEL = { principal: 0, alternativo: 1, apoio: 2, foto: 3, falso: 4 };
+  const ST = { na_fila: ['Na fila', 'trab'], preparando: ['Baixando e ouvindo', 'trab'], analisando: ['Assistindo', 'trab'], pronto: ['Pronto para conferir', 'ok'], erro: ['Deu erro', 'ruim'] };
+  let eu = null, timer = null;
+
+  function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2400); }
+  async function api(caminho, op = {}) {
+    const r = await fetch('/api/' + caminho, { method: op.method || 'GET', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-v': '1' }, body: op.body ? JSON.stringify(op.body) : undefined });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 401 && caminho !== 'entrar') { eu = null; location.hash = '#/entrar'; throw new Error(d.erro || 'Entre de novo.'); }
+    if (!r.ok) throw new Error(d.erro || 'Algo deu errado.');
+    return d;
+  }
+  const dataBr = (ms) => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const durTxt = (s) => (s == null ? '' : s < 60 ? Math.round(s) + ' s' : Math.floor(s / 60) + ' min ' + String(Math.round(s % 60)).padStart(2, '0'));
+  const hm = (h) => (h || '').slice(0, 5);
+  const thumb = (x, w = 300) => x.base + '=w' + w + '-h' + Math.round(w * 14 / 9) + '-c';
+  const copiar = (t) => navigator.clipboard.writeText(t).then(() => toast('Copiado'), () => toast('Não consegui copiar'));
+
+  /* nome do card: "DD/MM DIA- TÍTULO" (a data quem diz é vocês) */
+  function diaSemana(dm) {
+    const m = /^(\d{2})\/(\d{2})$/.exec(dm || ''); if (!m) return null;
+    const hoje = new Date(), d = +m[1], mes = +m[2] - 1;
+    let ano = hoje.getFullYear(), dt = new Date(ano, mes, d);
+    if (dt < new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 60)) dt = new Date(++ano, mes, d);
+    if (dt.getMonth() !== mes || dt.getDate() !== d) return null;
+    return DIAS[dt.getDay()];
+  }
+  const nomeCard = (s) => { const dia = diaSemana(s.data); return dia ? `${s.data} ${dia}- ${s.titulo || ''}`.trim() : null; };
+
+  /* membros pela regra: vídeo → social media + Baka Films; foto/arte → social media + Marcus; os dois → os três */
+  function membros(s, itens) {
+    const usa = itens.filter((x) => x.papel !== 'falso'), m = [];
+    if (s.social) m.push(s.social);
+    if (usa.some((x) => x.tipo === 'V')) m.push('Baka Films');
+    if (usa.some((x) => x.tipo === 'F')) m.push('Marcus');
+    return m;
+  }
+  function formatoPadrao(itens) {
+    const usa = itens.filter((x) => x.papel !== 'falso');
+    if (usa.some((x) => x.tipo === 'V')) return 'REELS';
+    return usa.length > 1 ? 'FEED' : 'Post único';
+  }
+  /* descrição do card, do jeito que vocês sobem */
+  function descricao(itens) {
+    const usa = itens.filter((x) => x.papel !== 'falso').sort((a, b) => ORDEM_PAPEL[a.papel] - ORDEM_PAPEL[b.papel] || a.ordem - b.ordem);
+    if (!usa.length) return '';
+    const vids = usa.filter((x) => x.tipo === 'V'), fotos = usa.filter((x) => x.tipo === 'F');
+    const pri = vids.find((x) => x.papel === 'principal') || vids[0] || fotos[0];
+    const l = ['LINK PARA EDITAR - ' + pri.link];
+    const alt = vids.filter((x) => x !== pri && x.papel === 'alternativo'), apo = vids.filter((x) => x !== pri && x.papel !== 'alternativo');
+    if (alt.length) l.push('', 'TAKE ALTERNATIVO', ...alt.map((x) => x.link));
+    if (apo.length) l.push('', 'APOIO (IMAGENS SEM FALA)', ...apo.map((x) => x.link));
+    const fs = fotos.filter((x) => x !== pri);
+    if (fs.length) l.push('', 'FOTOS', ...fs.map((x) => x.link));
+    return l.join('\n');
+  }
+
+  function trilha(html) { $('trilha').innerHTML = html || ''; }
+
+  /* ---------- telas ---------- */
+  function telaEntrar() {
+    $('topo').hidden = true;
+    main.innerHTML = `<form class="login" id="fLogin" novalidate>
+      <img src="/flor-192.png" alt="">
+      <div><h1>Vídeos</h1><p class="mut" style="margin:4px 0 0">Entre com seu usuário do interno. Só para a direção.</p></div>
+      <label class="campo">Usuário<input type="text" id="lUsr" autocomplete="username" autocapitalize="none" required></label>
+      <label class="campo">Senha<input type="password" id="lSen" autocomplete="current-password" required></label>
+      <p class="erro" id="lErr" role="alert"></p>
+      <button class="bt pri" type="submit">Entrar</button></form>`;
+    $('lUsr').focus();
+    $('fLogin').onsubmit = async (e) => {
+      e.preventDefault(); $('lErr').textContent = '';
+      try { eu = await api('entrar', { method: 'POST', body: { usuario: $('lUsr').value, senha: $('lSen').value } }); location.hash = '#/'; }
+      catch (er) { $('lErr').textContent = er.message; }
+    };
+  }
+
+  async function telaInicio() {
+    trilha('');
+    main.innerHTML = `<h1>Álbuns de gravação</h1>
+      <p class="mut" style="margin:0">Cole o link do álbum compartilhado do Google Fotos. O agente assiste cada vídeo e separa por conteúdo.</p>
+      <form class="novo" id="fNovo">
+        <label class="campo" for="nUrl">Link do álbum</label>
+        <div class="linha"><input type="url" id="nUrl" placeholder="https://photos.app.goo.gl/…" inputmode="url" autocomplete="off" required>
+        <button class="bt pri" type="submit" id="nBt">Enviar</button></div>
+        <p class="erro" id="nErr" role="alert"></p>
+      </form>
+      ${faseAviso()}
+      <h2 style="margin-bottom:10px">Enviados</h2><div class="lotes" id="lotes"><p class="mut">Carregando…</p></div>`;
+    $('fNovo').onsubmit = async (e) => {
+      e.preventDefault(); $('nErr').textContent = ''; $('nBt').disabled = true; $('nBt').textContent = 'Lendo o álbum…';
+      try { const r = await api('lotes', { method: 'POST', body: { url: $('nUrl').value.trim() } }); if (r.ja_existia) toast('Esse álbum já foi enviado'); location.hash = '#/lote/' + r.id; }
+      catch (er) { $('nErr').textContent = er.message; $('nBt').disabled = false; $('nBt').textContent = 'Enviar'; }
+    };
+    const ls = await api('lotes');
+    $('lotes').innerHTML = ls.length ? ls.map((l) => {
+      const st = ST[l.status] || [l.status, ''];
+      return `<a class="lote-l" href="#/lote/${l.id}"><div><div class="tit">${esc(l.titulo || 'Álbum sem nome')}</div>
+        <div class="meta">${l.videos} vídeos · ${l.fotos} fotos · enviado em ${dataBr(l.criado_em)}</div></div>
+        <div class="dir"><span class="st ${st[1]}">${st[0]}</span>${l.status === 'pronto' ? `<span class="meta">${l.conteudos} conteúdo(s)${l.soltos ? ' · ' + l.soltos + ' sem destino' : ''}</span>` : ''}</div></a>`;
+    }).join('') : '<p class="vazio">Nenhum álbum enviado ainda.</p>';
+    agenda(() => location.hash === '#/' && ls.some((l) => ST[l.status] && ST[l.status][1] === 'trab') && telaInicio());
+  }
+  const faseAviso = () => `<p class="aviso-fase"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+    <span><b>Fase de conferência:</b> nada é enviado ao Trello e nada muda no Google Fotos. Confira, ajuste e use <b>Copiar</b> para colar no card.</span></p>`;
+
+  function agenda(fn) { clearTimeout(timer); timer = setTimeout(fn, 15000); }
+
+  async function telaLote(id) {
+    const d = await api('lotes/' + id);
+    const l = d.lote, st = ST[l.status] || [l.status, ''];
+    trilha(`<a href="#/">Álbuns</a><span aria-hidden="true">/</span><b>${esc(l.titulo || 'Álbum')}</b>`);
+    const nv = d.itens.filter((x) => x.tipo === 'V').length, nf = d.itens.length - nv;
+    const porSug = {}; d.itens.forEach((x) => (porSug[x.sugestao_id || ''] = porSug[x.sugestao_id || ''] || []).push(x));
+    const soltos = (porSug[''] || []);
+    const opc = (x) => `<option value="">Precisa de vocês</option>` + d.sugestoes.map((s) => `<option value="${s.id}"${s.id === x.sugestao_id ? ' selected' : ''}>${esc((s.titulo || 'Sem título').slice(0, 40))}</option>`).join('');
+    const itemHtml = (x) => `<div class="item ${x.papel || ''}">
+      <a class="thumb" href="${esc(x.link)}" target="_blank" rel="noopener noreferrer" aria-label="Abrir ${x.tipo === 'V' ? 'vídeo' : 'foto'} das ${hm(x.hora)} no Google Fotos">
+        <img src="${esc(thumb(x))}" alt="" loading="lazy" referrerpolicy="no-referrer">
+        ${x.papel ? `<span class="tag ${x.papel}">${PAPEL[x.papel]}</span>` : ''}
+        ${x.tipo === 'V' ? `<span class="dur">${durTxt(x.dur)}</span>` : ''}</a>
+      <div class="item-txt"><span class="h">${x.tipo === 'V' ? 'Vídeo' : 'Foto'} · ${hm(x.hora)} · nº ${x.ordem}</span>
+        ${x.descricao ? `<span class="d">${esc(x.descricao)}</span>` : ''}
+        ${x.fala ? `<details><summary>Fala</summary>${esc(x.fala)}</details>` : ''}
+        <label class="sr" for="mv-${x.id}">Mover item ${x.ordem}</label>
+        <select id="mv-${x.id}" data-mover="${x.id}">${opc(x)}</select></div></div>`;
+
+    let topo = `<div class="cab"><div><h1>${esc(l.titulo || 'Álbum sem nome')}</h1>
+      <div class="meta">${nv} vídeos · ${nf} fotos · enviado em ${dataBr(l.criado_em)} · <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">abrir o álbum</a></div></div>
+      <div class="bts"><span class="st ${st[1]}">${st[0]}</span></div></div>`;
+    if (l.incompleto) topo += `<p class="aviso-fase"><span>Este álbum é grande e o Google mostrou só a primeira parte. Os itens que faltam não entraram.</span></p>`;
+    if (st[1] === 'trab') {
+      const pc = l.total ? Math.round((l.feitos / l.total) * 100) : 0;
+      topo += `<div class="prog" role="status"><b>${l.status === 'na_fila' ? 'Esperando o processador do Mac começar' : esc(l.etapa || st[0])}</b>
+        <div class="mut" style="font-size:12.5px">${l.status === 'preparando' ? `${l.feitos} de ${l.total} vídeos baixados e ouvidos` : l.status === 'analisando' ? 'O agente está assistindo e separando os conteúdos.' : 'Assim que o Mac estiver ligado, o agente começa.'}</div>
+        <div class="barra"><i style="width:${l.status === 'analisando' ? 100 : pc}%"></i></div></div>`;
+    }
+    if (l.status === 'erro') topo += `<div class="prog"><b style="color:var(--bad)">Deu erro</b><div class="mut">${esc(l.erro || '')}</div></div>`;
+
+    let corpo = '';
+    if (d.sugestoes.length) {
+      corpo = faseAviso() + '<div class="sugs">' + d.sugestoes.map((s) => {
+        const its = (porSug[s.id] || []).sort((a, b) => ORDEM_PAPEL[a.papel] - ORDEM_PAPEL[b.papel] || a.ordem - b.ordem);
+        const fmt = s.formato || formatoPadrao(its), mem = membros(s, its), nome = nomeCard(s), desc = descricao(its);
+        return `<article class="sug ${s.status}" data-sug="${s.id}" aria-labelledby="t-${s.id}">
+          <div class="sug-cab"><span class="cert ${s.certeza}">Certeza ${s.certeza === 'media' ? 'média' : s.certeza}</span>
+            <span class="cli">${esc(s.cliente || 'Cliente não identificado')}</span>
+            <span class="mut" style="font-size:12px">${its.filter((x) => x.tipo === 'V').length} vídeo(s) · ${its.filter((x) => x.tipo === 'F').length} foto(s)</span>
+            <div class="bts">${s.status === 'sugerida' ? `<button class="bt pq pri" data-st="aprovada">Aprovar</button><button class="bt pq" data-st="descartada">Descartar</button>` : `<span class="st ${s.status === 'aprovada' ? 'ok' : ''}">${s.status === 'aprovada' ? 'Aprovado' : 'Descartado'}</span><button class="bt pq" data-st="sugerida">Desfazer</button>`}</div></div>
+          <div class="sug-corpo"><div class="sug-esq">
+            <h2 class="sr" id="t-${s.id}">${esc(s.titulo)}</h2>
+            <div class="nome-card"><label class="campo">Data<input type="text" class="data" data-campo="data" value="${esc(s.data || '')}" placeholder="DD/MM" maxlength="5" inputmode="numeric"></label>
+              <label class="campo">Título<input type="text" data-campo="titulo" value="${esc(s.titulo || '')}"></label></div>
+            <div class="${nome ? 'previa' : 'previa vazia'}" aria-live="polite">${nome ? esc(nome) : 'Digite a data para ver o nome do card.'}</div>
+            <div class="dupla"><label class="campo">Cliente<input type="text" data-campo="cliente" value="${esc(s.cliente || '')}"></label>
+              <label class="campo">Formato<select data-campo="formato">${['REELS', 'Post único', 'STORY', 'FEED'].map((f) => `<option${f === fmt ? ' selected' : ''}>${f}</option>`).join('')}</select></label>
+              <label class="campo">Social media<input type="text" data-campo="social" value="${esc(s.social || '')}" placeholder="Ex.: Brisa alves"></label></div>
+            <div><div class="dir-tit" style="margin-bottom:6px">Membros</div><div class="membros">${mem.map((n) => `<span class="membro"><i>${esc(n.slice(0, 1))}</i>${esc(n)}</span>`).join('') || '<span class="mut">—</span>'}</div></div>
+            ${s.motivo ? `<p class="motivo"><b>Por quê:</b> ${esc(s.motivo)}</p>` : ''}
+            ${s.card_trello ? `<p class="trello">Corresponde ao card do planejamento: <b>${esc(s.card_trello)}</b></p>` : '<p class="trello">Sem card no planejamento: vira card novo.</p>'}
+            <div class="itens">${its.map(itemHtml).join('')}</div>
+          </div><div class="sug-dir">
+            <div class="dir-tit">Nome do card <button class="bt pq" data-copiar="nome"${nome ? '' : ' disabled'}>Copiar</button></div>
+            <div class="dir-tit">Etiqueta <span class="etq">${esc(fmt)}</span></div>
+            <div class="dir-tit">Descrição <button class="bt pq" data-copiar="desc"${desc ? '' : ' disabled'}>Copiar</button></div>
+            <pre class="desc">${esc(desc || 'Sem itens.')}</pre></div></div></article>`;
+      }).join('') + '</div>';
+    } else if (l.status === 'pronto') corpo = '<p class="vazio">O agente não encontrou conteúdos neste álbum.</p>';
+
+    if (l.status === 'pronto' && soltos.length) {
+      corpo += `<section class="soltos" aria-labelledby="tSoltos"><h2 id="tSoltos">Precisa de vocês · ${soltos.length}</h2>
+        <p class="mut" style="margin:0 0 12px;font-size:12.5px">O agente não teve certeza do destino destes itens. Escolha o conteúdo de cada um.</p>
+        <div class="itens">${soltos.sort((a, b) => a.ordem - b.ordem).map(itemHtml).join('')}</div></section>`;
+    }
+    if (st[1] === 'trab' && !d.sugestoes.length) corpo += `<h2 style="margin:6px 0 10px">Itens do álbum</h2><div class="itens">${d.itens.map(itemHtml).join('')}</div>`;
+
+    const rodape = `<div class="cab" style="margin-top:26px">${l.status === 'pronto' ? '<button class="bt" id="btNovoSug">Novo conteúdo</button>' : ''}
+      <div class="bts">${['pronto', 'erro'].includes(l.status) ? '<button class="bt" id="btRefazer">Assistir de novo</button>' : ''}<button class="bt" id="btArquivar">Arquivar</button></div></div>
+      <details class="hist"><summary>Histórico</summary><ul>${d.historico.map((h) => `<li>${dataBr(h.em)} · <b>${esc(h.quem)}</b> ${esc(h.acao)}</li>`).join('')}</ul></details>`;
+    main.innerHTML = topo + corpo + rodape;
+    liga(d);
+    if (st[1] === 'trab') agenda(() => location.hash === '#/lote/' + id && telaLote(id));
+  }
+
+  function liga(d) {
+    const l = d.lote;
+    const recarrega = () => telaLote(l.id).catch((e) => toast(e.message));
+    main.querySelectorAll('[data-mover]').forEach((el) => (el.onchange = async () => {
+      try { await api('itens/' + l.id + '/' + el.dataset.mover, { method: 'PATCH', body: { sugestao_id: el.value || null } }); toast('Item movido'); recarrega(); } catch (e) { toast(e.message); }
+    }));
+    main.querySelectorAll('.sug').forEach((art) => {
+      const sid = art.dataset.sug, s = d.sugestoes.find((x) => x.id === sid);
+      const its = d.itens.filter((x) => x.sugestao_id === sid);
+      art.querySelectorAll('[data-campo]').forEach((el) => (el.onchange = async () => {
+        const c = el.dataset.campo; let v = el.value.trim();
+        if (c === 'data') { const m = /^(\d{1,2})\D?(\d{1,2})$/.exec(v); if (v && m) v = m[1].padStart(2, '0') + '/' + m[2].padStart(2, '0'); if (v && !diaSemana(v)) { toast('Data inválida. Use DD/MM.'); el.focus(); return; } el.value = v; }
+        try {
+          await api('sugestoes/' + sid, { method: 'PATCH', body: { [c]: v } }); s[c] = c === 'titulo' || c === 'cliente' ? v.toUpperCase() : v;
+          if (c !== 'data' && c !== 'titulo') return recarrega();
+          if (c === 'titulo') el.value = s.titulo; // atualiza só o nome, sem tirar o foco de quem está digitando
+          const pv = art.querySelector('.previa'), nome = nomeCard(s);
+          pv.className = nome ? 'previa' : 'previa vazia'; pv.textContent = nome || 'Digite a data para ver o nome do card.';
+          art.querySelector('[data-copiar=nome]').disabled = !nome;
+        } catch (e) { toast(e.message); }
+      }));
+      art.querySelectorAll('[data-st]').forEach((b) => (b.onclick = async () => {
+        if (b.dataset.st === 'aprovada' && !diaSemana(s.data)) { toast('Digite a data antes de aprovar.'); art.querySelector('[data-campo=data]').focus(); return; }
+        try { await api('sugestoes/' + sid, { method: 'PATCH', body: { status: b.dataset.st } }); recarrega(); } catch (e) { toast(e.message); }
+      }));
+      art.querySelectorAll('[data-copiar]').forEach((b) => (b.onclick = () => copiar(b.dataset.copiar === 'nome' ? nomeCard(s) : descricao(its))));
+    });
+    const bn = $('btNovoSug'); if (bn) bn.onclick = async () => { const t = prompt('Título do novo conteúdo:'); if (!t) return; try { await api('sugestoes', { method: 'POST', body: { lote_id: l.id, titulo: t } }); recarrega(); } catch (e) { toast(e.message); } };
+    const br = $('btRefazer'); if (br) br.onclick = async () => { if (!confirm('O agente vai assistir o álbum de novo e as sugestões atuais (e o que vocês ajustaram) serão apagadas. Continuar?')) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'refazer' } }); recarrega(); } catch (e) { toast(e.message); } };
+    $('btArquivar').onclick = async () => { if (!confirm('Arquivar este álbum? Ele some da lista (nada é apagado no Google Fotos).')) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'arquivar' } }); location.hash = '#/'; } catch (e) { toast(e.message); } };
+  }
+
+  async function rota() {
+    clearTimeout(timer);
+    const h = location.hash || '#/';
+    if (h === '#/entrar') return telaEntrar();
+    if (!eu) { try { eu = await api('eu'); } catch (e) { return; } }
+    $('topo').hidden = false;
+    const m = /^#\/lote\/([a-z0-9]+)/.exec(h);
+    try { if (m) await telaLote(m[1]); else await telaInicio(); main.focus({ preventScroll: true }); }
+    catch (e) { main.innerHTML = `<p class="vazio">${esc(e.message)}</p>`; }
+  }
+  $('btSair').onclick = async () => { await api('sair', { method: 'POST' }).catch(() => {}); eu = null; location.hash = '#/entrar'; };
+  addEventListener('hashchange', rota);
+  rota();
+})();

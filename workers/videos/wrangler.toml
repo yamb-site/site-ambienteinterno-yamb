@@ -1,0 +1,21 @@
+name = "yamb-videos"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+# videos.yamb.com.br = Agente de vídeos (álbum do Google Fotos → sugestões de cards do Trello). Só Gabriel, Yasmim e Vitória.
+routes = [{ pattern = "videos.yamb.com.br", custom_domain = true }]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# Lotes, itens do álbum, falas e sugestões (só texto; nenhum vídeo é guardado)
+[[d1_databases]]
+binding = "DB"
+database_name = "yamb-videos"
+database_id = "09c1c936-9eae-4c9b-8bb0-3543a789620e"
+migrations_dir = "migrations"
+
+# Segredos (nunca aqui): SESSAO_SEGREDO (assina o login) · PROC_TOKEN (processador no Mac)

@@ -1,0 +1,244 @@
+/* Agente de vídeos YAMB — servidor (Worker yamb-videos, videos.yamb.com.br).
+   Recebe o link de um álbum compartilhado do Google Fotos, lê os itens e guarda tudo como texto no D1.
+   O trabalho pesado (baixar, ouvir, tirar quadros) roda no Mac (processador/), e quem assiste e separa é o Claude.
+   Fase 1: SÓ CONFERÊNCIA. Nada é gravado no Trello e nada é alterado no Google Fotos.
+   Login: mesmo usuário e senha do interno, mas só a direção (Gabriel, Yasmim, Vitória). */
+import { EQUIPE, GESTAO } from '../../quadros/src/equipe.js';
+
+const DIA = 864e5, SESSAO_DIAS = 30;
+const PAPEIS = ['principal', 'alternativo', 'apoio', 'falso', 'foto'];
+const FORMATOS = ['REELS', 'Post único', 'STORY', 'FEED'];
+const STATUS_SUG = ['sugerida', 'aprovada', 'descartada'];
+
+const enc = new TextEncoder();
+const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+const sha = async (t) => hex(await crypto.subtle.digest('SHA-256', enc.encode(t)));
+const novoId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+const agora = () => Date.now();
+const txt = (v, max = 5000) => String(v == null ? '' : v).trim().slice(0, max);
+
+async function hmac(segredo, dado) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(segredo), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', k, enc.encode(dado)));
+}
+async function criaSessao(env, quem) { const exp = agora() + SESSAO_DIAS * DIA, d = quem + '.' + exp; return d + '.' + (await hmac(env.SESSAO_SEGREDO, d)); }
+async function leSessao(env, req) {
+  const m = /(?:^|;\s*)vs=([^;]+)/.exec(req.headers.get('cookie') || '');
+  if (!m || !env.SESSAO_SEGREDO) return null;
+  const [quem, exp, sig] = decodeURIComponent(m[1]).split('.');
+  if (!GESTAO.includes(quem) || !EQUIPE[quem] || !(+exp > agora())) return null;
+  return (await hmac(env.SESSAO_SEGREDO, quem + '.' + exp)) === sig ? quem : null;
+}
+const cookie = (v, dias) => `vs=${encodeURIComponent(v)}; Path=/; Max-Age=${Math.round(dias * 86400)}; HttpOnly; Secure; SameSite=Strict`;
+
+const json = (dado, status = 200, extra = {}) => new Response(JSON.stringify(dado), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
+const erro = (msg, status = 400) => json({ erro: msg }, status);
+
+const um = (env, sql, ...p) => env.DB.prepare(sql).bind(...p).first();
+const todos = async (env, sql, ...p) => (await env.DB.prepare(sql).bind(...p).all()).results;
+const roda = (env, sql, ...p) => env.DB.prepare(sql).bind(...p).run();
+const hist = (env, lote, quem, acao) => env.DB.prepare('INSERT INTO historico (lote_id, quem, acao, em) VALUES (?,?,?,?)').bind(lote, quem, acao, agora());
+
+/* ---------- Google Fotos: leitura do álbum compartilhado (só leitura, sem login) ---------- */
+function linkValido(u) {
+  try { const x = new URL(u); return x.protocol === 'https:' && (x.hostname === 'photos.app.goo.gl' || (x.hostname === 'photos.google.com' && x.pathname.startsWith('/share/'))); } catch (e) { return false; }
+}
+const horaLocal = (ms, tz) => new Date(ms + (tz || 0)).toISOString().slice(11, 19);
+
+function leAlbum(html, urlFinal) {
+  const i = html.indexOf("AF_initDataCallback({key: 'ds:1'");
+  if (i < 0) return null;
+  const a = html.indexOf('data:', i), b = html.indexOf(', sideChannel', a);
+  if (a < 0 || b < 0) return null;
+  let d; try { d = JSON.parse(html.slice(a + 5, b)); } catch (e) { return null; }
+  const info = d[3] || [], albumId = info[0], titulo = info[1] || '';
+  const chave = new URL(urlFinal).searchParams.get('key') || '';
+  if (!albumId || !chave || !Array.isArray(d[1])) return null;
+  const itens = d[1].map((it, k) => {
+    const extra = it.find((x) => x && typeof x === 'object' && !Array.isArray(x)) || {};
+    const v = extra['76647426'];
+    return { id: it[0], ordem: k + 1, tipo: v ? 'V' : 'F', em: it[2], hora: horaLocal(it[2], it[4]), dur: v && v[0] ? Math.round(v[0] / 100) / 10 : null,
+      base: it[1] && it[1][0], larg: it[1] && it[1][1], alt: it[1] && it[1][2] };
+  }).filter((x) => x.id && x.base && /^https:\/\/lh3\.googleusercontent\.com\//.test(x.base));
+  itens.sort((x, y) => x.em - y.em).forEach((x, k) => { x.ordem = k + 1; });
+  return { albumId, chave, titulo, itens, incompleto: !!d[2] };
+}
+async function buscaAlbum(url) {
+  const pega = (u) => fetch(u, { redirect: 'follow', headers: { 'user-agent': 'Mozilla/5.0', 'accept-language': 'pt-BR,pt;q=0.9' } });
+  let r = await pega(url);
+  if (!r.ok) return { erro: 'O Google Fotos respondeu ' + r.status + '. Confira se o álbum está compartilhado por link.' };
+  let final = r.url || url, html = await r.text();
+  if (!/^https:\/\/photos\.google\.com\/share\//.test(final)) { // o link curto às vezes responde com uma página em vez de redirecionar
+    const m = /https:\/\/photos\.google\.com\/share\/[A-Za-z0-9_-]+\?key=[A-Za-z0-9_-]+/.exec(html);
+    if (!m) return { erro: 'Esse link não abriu um álbum compartilhado.' };
+    r = await pega(m[0]); if (!r.ok) return { erro: 'O Google Fotos respondeu ' + r.status + '.' };
+    final = r.url || m[0]; html = await r.text();
+  }
+  const al = leAlbum(html, final);
+  if (!al) return { erro: 'Não consegui ler o álbum. Confira se o link é de um álbum compartilhado.' };
+  if (!al.itens.length) return { erro: 'O álbum está vazio.' };
+  return al;
+}
+const linkItem = (l, id) => `https://photos.google.com/share/${l.album_id}/photo/${id}?key=${l.chave}`;
+
+async function loteCompleto(env, id) {
+  const l = await um(env, 'SELECT * FROM lotes WHERE id=?', id);
+  if (!l) return null;
+  const [itens, sugestoes, historico] = await Promise.all([
+    todos(env, 'SELECT * FROM itens WHERE lote_id=? ORDER BY ordem', id),
+    todos(env, 'SELECT * FROM sugestoes WHERE lote_id=? ORDER BY ordem', id),
+    todos(env, 'SELECT quem, acao, em FROM historico WHERE lote_id=? ORDER BY id DESC LIMIT 30', id),
+  ]);
+  return { lote: l, itens: itens.map((x) => ({ ...x, link: linkItem(l, x.id) })), sugestoes, historico };
+}
+
+async function novoLote(env, url0, quem) {
+  if (!linkValido(url0)) return { erro: 'Cole o link de um álbum compartilhado do Google Fotos (photos.app.goo.gl/… ou photos.google.com/share/…).' };
+  const al = await buscaAlbum(url0);
+  if (al.erro) return al;
+  const ja = await um(env, 'SELECT id FROM lotes WHERE album_id=? AND arquivado=0', al.albumId);
+  if (ja) return { id: ja.id, ja_existia: true };
+  const id = novoId(), t = agora();
+  const st = [env.DB.prepare('INSERT INTO lotes (id, album_id, chave, url, titulo, criado_por, criado_em, total, incompleto, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .bind(id, al.albumId, al.chave, url0, txt(al.titulo, 200), quem, t, al.itens.filter((x) => x.tipo === 'V').length, al.incompleto ? 1 : 0, t),
+    hist(env, id, quem, 'enviou o álbum (' + al.itens.length + ' itens)')];
+  al.itens.forEach((x) => st.push(env.DB.prepare('INSERT INTO itens (id, lote_id, ordem, tipo, em, hora, dur, base, larg, alt) VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .bind(x.id, id, x.ordem, x.tipo, x.em, x.hora, x.dur, x.base, x.larg || null, x.alt || null)));
+  await env.DB.batch(st);
+  return { id };
+}
+
+/* ---------- processador (Mac) e analista (Claude): só com o PROC_TOKEN ---------- */
+async function proc(req, env, p) {
+  if (!env.PROC_TOKEN || req.headers.get('authorization') !== 'Bearer ' + env.PROC_TOKEN) return erro('sem acesso', 403);
+  const m = req.method, corpo = m === 'POST' ? await req.json().catch(() => ({})) : null;
+  if (p[1] === 'fila' && m === 'GET') {
+    const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND status IN ('na_fila','preparando','analisando') ORDER BY criado_em");
+    const out = [];
+    for (const l of ls) out.push({ ...l, itens: (await todos(env, 'SELECT id, ordem, tipo, hora, dur, base, fala FROM itens WHERE lote_id=? ORDER BY ordem', l.id)).map((x) => ({ ...x, link: linkItem(l, x.id) })) });
+    return json(out);
+  }
+  if (p[1] === 'novo' && m === 'POST') { // o Claude também pode enviar um álbum colado no chat
+    const r = await novoLote(env, txt(corpo.url, 500), GESTAO.includes(corpo.quem) ? corpo.quem : 'gabriel');
+    return r.erro ? erro(r.erro) : json(r);
+  }
+  const l = p[1] === 'lote' && p[2] ? await um(env, 'SELECT * FROM lotes WHERE id=?', p[2]) : null;
+  if (!l) return erro('lote não encontrado', 404);
+  if (p[3] === 'estado' && m === 'POST') {
+    const st = ['na_fila', 'preparando', 'analisando', 'pronto', 'erro'].includes(corpo.status) ? corpo.status : l.status;
+    await roda(env, 'UPDATE lotes SET status=?, etapa=?, feitos=?, total=?, erro=?, atualizado_em=? WHERE id=?', st, txt(corpo.etapa, 200) || null,
+      Number.isFinite(corpo.feitos) ? corpo.feitos : l.feitos, Number.isFinite(corpo.total) ? corpo.total : l.total, st === 'erro' ? txt(corpo.erro, 500) : null, agora(), l.id);
+    return json({ ok: true });
+  }
+  if (p[3] === 'itens' && m === 'POST') {
+    const st = (Array.isArray(corpo.itens) ? corpo.itens : []).slice(0, 2000).map((x) => env.DB.prepare('UPDATE itens SET dur=coalesce(?, dur), fala=coalesce(?, fala) WHERE lote_id=? AND id=?')
+      .bind(Number.isFinite(x.dur) ? x.dur : null, x.fala == null ? null : txt(x.fala, 4000), l.id, txt(x.id, 120)));
+    if (st.length) await env.DB.batch(st);
+    return json({ ok: true, n: st.length });
+  }
+  if (p[3] === 'sugestoes' && m === 'POST') { // o analista entrega o resultado: substitui as sugestões do lote
+    const sug = (Array.isArray(corpo.sugestoes) ? corpo.sugestoes : []).slice(0, 300), ids = new Set((await todos(env, 'SELECT id FROM itens WHERE lote_id=?', l.id)).map((x) => x.id));
+    const st = [env.DB.prepare('DELETE FROM sugestoes WHERE lote_id=?').bind(l.id), env.DB.prepare('UPDATE itens SET sugestao_id=NULL, papel=NULL, descricao=NULL WHERE lote_id=?').bind(l.id)];
+    sug.forEach((s, k) => {
+      const sid = novoId();
+      st.push(env.DB.prepare('INSERT INTO sugestoes (id, lote_id, ordem, cliente, titulo, formato, social, certeza, motivo, card_trello, atualizado_em) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+        .bind(sid, l.id, k + 1, txt(s.cliente, 80).toUpperCase() || null, txt(s.titulo, 160).toUpperCase(), FORMATOS.includes(s.formato) ? s.formato : null, txt(s.social, 80) || null,
+          ['alta', 'media', 'baixa'].includes(s.certeza) ? s.certeza : 'media', txt(s.motivo, 1500), txt(s.card_trello, 300) || null, agora()));
+      (Array.isArray(s.itens) ? s.itens : []).filter((x) => ids.has(x.id)).forEach((x) => st.push(env.DB.prepare('UPDATE itens SET sugestao_id=?, papel=?, descricao=? WHERE lote_id=? AND id=?')
+        .bind(sid, PAPEIS.includes(x.papel) ? x.papel : 'apoio', txt(x.descricao, 400) || null, l.id, x.id)));
+    });
+    (Array.isArray(corpo.sem) ? corpo.sem : []).filter((x) => ids.has(x.id)).forEach((x) => st.push(env.DB.prepare('UPDATE itens SET descricao=? WHERE lote_id=? AND id=?').bind(txt(x.descricao, 400) || null, l.id, x.id)));
+    st.push(env.DB.prepare("UPDATE lotes SET status='pronto', etapa=NULL, erro=NULL, atualizado_em=? WHERE id=?").bind(agora(), l.id), hist(env, l.id, 'agente', 'separou ' + sug.length + ' conteúdo(s)'));
+    await env.DB.batch(st);
+    return json({ ok: true, sugestoes: sug.length });
+  }
+  return erro('não encontrado', 404);
+}
+
+async function api(req, env, url) {
+  const p = url.pathname.replace(/^\/api/, '').split('/').filter(Boolean), m = req.method;
+  if (p[0] === 'saude') { const r = await um(env, "SELECT count(*) n, sum(status IN ('na_fila','preparando','analisando')) f FROM lotes WHERE arquivado=0"); return json({ ok: true, lotes: r.n, na_fila: r.f || 0, em: new Date().toISOString() }); }
+  if (p[0] === 'proc') return proc(req, env, p);
+  if (p[0] === 'entrar' && m === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const u = txt(b.usuario, 80).toLowerCase().replace(/@yamb\.com\.br$/, '');
+    const quem = Object.keys(EQUIPE).find((k) => EQUIPE[k].login === u || k === u);
+    const certo = quem && (await sha(EQUIPE[quem].login + '|' + String(b.senha || ''))) === EQUIPE[quem].hash;
+    if (!certo) { await new Promise((r) => setTimeout(r, 600)); return erro('Usuário ou senha incorretos.', 401); }
+    if (!GESTAO.includes(quem)) return erro('Esta área é só da direção (Gabriel, Yasmim e Vitória).', 403);
+    return json({ quem, nome: EQUIPE[quem].nome }, 200, { 'set-cookie': cookie(await criaSessao(env, quem), SESSAO_DIAS) });
+  }
+  if (p[0] === 'sair') return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
+
+  const quem = await leSessao(env, req);
+  if (!quem) return erro('Entre com seu usuário do interno.', 401);
+  if (m !== 'GET' && req.headers.get('x-v') !== '1') return erro('pedido recusado', 403);
+  const corpo = m === 'POST' || m === 'PATCH' ? await req.json().catch(() => ({})) : null;
+
+  if (p[0] === 'eu') return json({ quem, nome: EQUIPE[quem].nome, foto: EQUIPE[quem].foto });
+
+  if (p[0] === 'lotes' && !p[1] && m === 'GET') {
+    return json(await todos(env, `SELECT l.*, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='V') AS videos, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.tipo='F') AS fotos,
+      (SELECT count(*) FROM sugestoes s WHERE s.lote_id=l.id) AS conteudos, (SELECT count(*) FROM itens i WHERE i.lote_id=l.id AND i.sugestao_id IS NULL) AS soltos
+      FROM lotes l WHERE l.arquivado=0 ORDER BY l.criado_em DESC LIMIT 100`));
+  }
+  if (p[0] === 'lotes' && !p[1] && m === 'POST') { const r = await novoLote(env, txt(corpo.url, 500), quem); return r.erro ? erro(r.erro) : json(r); }
+  if (p[0] === 'lotes' && p[1] && !p[2] && m === 'GET') { const d = await loteCompleto(env, p[1]); return d ? json(d) : erro('Lote não encontrado.', 404); }
+  if (p[0] === 'lotes' && p[1] && !p[2] && m === 'PATCH') {
+    const l = await um(env, 'SELECT * FROM lotes WHERE id=?', p[1]); if (!l) return erro('Lote não encontrado.', 404);
+    if (corpo.acao === 'arquivar') { await env.DB.batch([env.DB.prepare('UPDATE lotes SET arquivado=1, atualizado_em=? WHERE id=?').bind(agora(), l.id), hist(env, l.id, quem, 'arquivou o lote')]); return json({ ok: true }); }
+    if (corpo.acao === 'refazer') { // manda o agente assistir de novo (apaga as sugestões, mantém as falas já transcritas)
+      await env.DB.batch([env.DB.prepare('DELETE FROM sugestoes WHERE lote_id=?').bind(l.id), env.DB.prepare('UPDATE itens SET sugestao_id=NULL, papel=NULL, descricao=NULL WHERE lote_id=?').bind(l.id),
+        env.DB.prepare("UPDATE lotes SET status='na_fila', etapa=NULL, erro=NULL, atualizado_em=? WHERE id=?").bind(agora(), l.id), hist(env, l.id, quem, 'pediu para o agente assistir de novo')]);
+      return json({ ok: true });
+    }
+    return erro('Ação desconhecida.');
+  }
+
+  if (p[0] === 'sugestoes' && p[1] && m === 'PATCH') {
+    const s = await um(env, 'SELECT * FROM sugestoes WHERE id=?', p[1]); if (!s) return erro('Conteúdo não encontrado.', 404);
+    const d = 'data' in corpo ? txt(corpo.data, 5) : s.data;
+    if (d && !/^\d{2}\/\d{2}$/.test(d)) return erro('Data no formato DD/MM.');
+    const n = {
+      titulo: 'titulo' in corpo ? txt(corpo.titulo, 160).toUpperCase() : s.titulo,
+      cliente: 'cliente' in corpo ? txt(corpo.cliente, 80).toUpperCase() || null : s.cliente,
+      formato: 'formato' in corpo ? (FORMATOS.includes(corpo.formato) ? corpo.formato : null) : s.formato,
+      social: 'social' in corpo ? txt(corpo.social, 80) || null : s.social,
+      status: 'status' in corpo ? (STATUS_SUG.includes(corpo.status) ? corpo.status : s.status) : s.status,
+      data: d || null,
+    };
+    const mud = Object.keys(n).filter((k) => n[k] !== s[k]);
+    if (!mud.length) return json({ ok: true });
+    await env.DB.batch([env.DB.prepare('UPDATE sugestoes SET titulo=?, cliente=?, formato=?, social=?, status=?, data=?, atualizado_em=?, atualizado_por=? WHERE id=?')
+      .bind(n.titulo, n.cliente, n.formato, n.social, n.status, n.data, agora(), quem, s.id),
+      hist(env, s.lote_id, quem, (n.status !== s.status ? (n.status === 'aprovada' ? 'aprovou' : n.status === 'descartada' ? 'descartou' : 'reabriu') : 'mudou ' + mud.join(', ') + ' de') + ' "' + (n.titulo || 'sem título') + '"')]);
+    return json({ ok: true });
+  }
+  if (p[0] === 'sugestoes' && !p[1] && m === 'POST') { // conteúdo novo, criado na conferência
+    const l = await um(env, 'SELECT * FROM lotes WHERE id=?', txt(corpo.lote_id, 40)); if (!l) return erro('Lote não encontrado.', 404);
+    const mx = await um(env, 'SELECT max(ordem) o FROM sugestoes WHERE lote_id=?', l.id), id = novoId();
+    await env.DB.batch([env.DB.prepare("INSERT INTO sugestoes (id, lote_id, ordem, titulo, certeza, motivo, atualizado_em, atualizado_por) VALUES (?,?,?,?, 'alta', 'Criado na conferência.', ?, ?)")
+      .bind(id, l.id, ((mx && mx.o) || 0) + 1, txt(corpo.titulo, 160).toUpperCase() || 'NOVO CONTEÚDO', agora(), quem), hist(env, l.id, quem, 'criou um conteúdo na conferência')]);
+    return json({ id });
+  }
+  if (p[0] === 'itens' && p[1] && p[2] && m === 'PATCH') { // mover item: /api/itens/<lote>/<item>
+    const x = await um(env, 'SELECT * FROM itens WHERE lote_id=? AND id=?', p[1], p[2]); if (!x) return erro('Item não encontrado.', 404);
+    const sid = corpo.sugestao_id ? txt(corpo.sugestao_id, 40) : null;
+    if (sid && !(await um(env, 'SELECT id FROM sugestoes WHERE id=? AND lote_id=?', sid, p[1]))) return erro('Conteúdo não encontrado.', 404);
+    const papel = sid ? (PAPEIS.includes(corpo.papel) ? corpo.papel : x.tipo === 'F' ? 'foto' : 'apoio') : null;
+    await env.DB.batch([env.DB.prepare('UPDATE itens SET sugestao_id=?, papel=? WHERE lote_id=? AND id=?').bind(sid, papel, p[1], p[2]),
+      hist(env, p[1], quem, 'moveu o item ' + x.ordem + (sid ? '' : ' para "precisa de vocês"'))]);
+    return json({ ok: true });
+  }
+  return erro('Não encontrado.', 404);
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (url.pathname.startsWith('/api/')) {
+      try { return await api(req, env, url); } catch (e) { return erro('Erro no servidor: ' + (e && e.message ? e.message : e), 500); }
+    }
+    return env.ASSETS.fetch(req);
+  },
+};
