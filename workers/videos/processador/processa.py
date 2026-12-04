@@ -21,6 +21,9 @@ TOKEN = os.environ.get('VIDEOS_TOKEN') or CFG['token']
 TRAVA = os.path.join(CASA, 'processa.lock')
 
 
+REDE = re.compile(r'urlopen|timed out|Connection|nodename|Network|não baixaram|Temporary failure|Errno (8|50|51|54|60|61|65)')
+
+
 def api(caminho, corpo=None):
     req = urllib.request.Request(SITE + '/api/proc/' + caminho, method='POST' if corpo is not None else 'GET',
                                  data=json.dumps(corpo).encode() if corpo is not None else None,
@@ -129,6 +132,7 @@ def prepara(lote):
             return x, None, None
         mov = os.path.join(pasta, 'v%03d.mov' % n)
         try:
+          try:
             baixa(x.get('baixar') or x['base'] + '=dv', mov)
             info = subprocess.run([FF, '-i', mov], capture_output=True, text=True).stderr
             m = re.search(r'Duration: (\d+):(\d+):([\d.]+)', info)
@@ -139,6 +143,10 @@ def prepara(lote):
                 fps = 8 / max(dur, 1)
                 subprocess.run([FF, '-y', '-loglevel', 'error', '-i', mov, '-vf', 'fps=%.4f,scale=270:-2,tile=4x2' % fps, '-frames:v', '1', mosaico], check=True)
                 rotula(mosaico, 'n%d' % n)
+          except Exception as e:  # um vídeo que não baixou não derruba os outros: fica para a próxima passada
+            print('video', n, 'não baixou:', e, flush=True)
+            x['falhou'] = str(e)
+            return x, None, None
         finally:
             if os.path.exists(mov):
                 os.remove(mov)  # o vídeo nunca fica guardado
@@ -159,6 +167,9 @@ def prepara(lote):
             feitos += 1
             api('lote/%s/estado' % lid, {'status': 'preparando', 'etapa': 'Baixando e ouvindo os vídeos', 'feitos': feitos, 'total': len(videos)})
             print('video', x['ordem'], x.get('dur'), (x.get('fala') or '')[:80], flush=True)
+    falhas = [x for x in videos if x.get('falhou')]
+    if falhas:  # a pasta fica: "Continuar de onde parou" (ou a próxima passada) só refaz estes
+        raise Exception('%d de %d vídeo(s) não baixaram (%s). O resto já está pronto.' % (len(falhas), len(videos), falhas[0]['falhou']))
     fotos = [x for x in fotos if not tirado(x)]
     for x in fotos:
         dest = os.path.join(pasta, 'f%03d.jpg' % x['ordem'])
@@ -218,7 +229,16 @@ def main():
                 guarda_planejamento(lote['id'], pasta)
             if lote['status'] == 'na_fila' and time.time() * 1000 - (lote.get('criado_em') or 0) < 120000:
                 continue  # 2 minutos para a direção tirar (X) o que não serve antes de baixar
-            if lote['status'] in ('na_fila', 'preparando'):
+            marca = os.path.join(pasta, '.tentativas')
+            if lote['status'] != 'erro' and os.path.exists(marca):
+                os.remove(marca)  # alguém pediu para continuar: volta a ter 3 tentativas sozinhas
+            if lote['status'] == 'erro':  # caiu a internet etc.: tenta de novo sozinho (até 3 vezes, a cada 10 min)
+                n = int(open(marca).read() or 0) if os.path.exists(marca) else 0
+                if not REDE.search(lote.get('erro') or '') or n >= 3 or not os.path.isdir(pasta) or time.time() - os.path.getmtime(pasta if not os.path.exists(marca) else marca) < 600:
+                    continue
+                open(marca, 'w').write(str(n + 1))
+                print('tentando de novo sozinho o lote', lote['id'], '(%d/3)' % (n + 1), flush=True)
+            if lote['status'] in ('na_fila', 'preparando', 'erro'):
                 try:
                     prepara(lote)
                 except Exception as e:

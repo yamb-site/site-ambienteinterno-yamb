@@ -252,7 +252,7 @@
     if (foraL.length) corpo += `<details class="fora-lista"><summary>Tirados do álbum · ${foraL.length}</summary><div class="itens">${foraL.map(itemHtml).join('')}</div></details>`;
 
     const rodape = `<div class="cab" style="margin-top:26px">${l.status === 'pronto' ? '<button class="bt" id="btNovoSug">Novo conteúdo</button>' : ''}
-      <div class="bts">${d.sugestoes.some((s) => s.status === 'enviada') ? '<button class="bt" id="btDesfazLote">Desfazer envios do álbum</button>' : ''}${['pronto', 'erro'].includes(l.status) ? '<button class="bt" id="btRefazer">Assistir de novo</button>' : ''}<button class="bt" id="btArquivar">Arquivar</button></div></div>
+      <div class="bts">${d.sugestoes.some((s) => s.status === 'enviada') ? '<button class="bt" id="btDesfazLote">Desfazer envios do álbum</button>' : ''}${l.status === 'erro' ? '<button class="bt pri" id="btContinuar">Continuar de onde parou</button>' : ''}${['pronto', 'erro'].includes(l.status) ? '<button class="bt" id="btRefazer">Assistir de novo</button>' : ''}<button class="bt" id="btArquivar">Arquivar</button></div></div>
       <details class="hist"><summary>Histórico</summary><ul>${d.historico.map((h) => `<li>${dataBr(h.em)} · <b>${esc(h.quem)}</b> ${esc(h.acao)}</li>`).join('')}</ul></details>`;
     main.innerHTML = topo + corpo + rodape;
     liga(d);
@@ -319,6 +319,7 @@
       try { const r = await api('lotes/' + l.id + '/desfazer', { method: 'POST' }); toast(r.desfeitos + ' envio(s) desfeito(s)'); } catch (e) { toast(e.message); }
       recarrega();
     };
+    const bc = $('btContinuar'); if (bc) bc.onclick = async () => { bc.disabled = true; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'continuar' } }); toast('O Mac continua de onde parou na próxima passada (até 5 min).'); recarrega(); } catch (e) { bc.disabled = false; toast(e.message); } };
     const br = $('btRefazer'); if (br) br.onclick = async () => { if (!confirm('O agente vai assistir o álbum de novo e as sugestões atuais (e o que vocês ajustaram) serão apagadas. Continuar?')) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'refazer' } }); recarrega(); } catch (e) { toast(e.message); } };
     $('btArquivar').onclick = async () => { if (!confirm('Arquivar este álbum? Ele some da lista (nada é apagado no Google Fotos).')) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'arquivar' } }); location.hash = '#/'; } catch (e) { toast(e.message); } };
   }

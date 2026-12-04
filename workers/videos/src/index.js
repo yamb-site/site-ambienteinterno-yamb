@@ -205,7 +205,7 @@ async function proc(req, env, p) {
   }
   if (p[1] === 'lote' && p[2] && p[3] === 'fora' && m === 'GET') return json((await todos(env, 'SELECT id FROM itens WHERE lote_id=? AND fora=1', p[2])).map((x) => x.id));
   if (p[1] === 'fila' && m === 'GET') {
-    const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND status IN ('na_fila','preparando','analisando') ORDER BY criado_em");
+    const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND status IN ('na_fila','preparando','analisando','erro') ORDER BY criado_em"); // 'erro': o Mac guarda o que já fez, para continuar de onde parou
     const cls = ls.length ? await clientesInterno(env) : [];
     ls.forEach((l) => { const c = cls.find((x) => x.nome === l.cliente); l.social = c ? c.social : null; l.clientes_interno = cls.map((x) => x.nome); });
     const out = [];
@@ -310,6 +310,11 @@ async function api(req, env, url) {
       return json({ ok: true });
     }
     if (corpo.acao === 'arquivar') { await env.DB.batch([env.DB.prepare('UPDATE lotes SET arquivado=1, atualizado_em=? WHERE id=?').bind(agora(), l.id), hist(env, l.id, quem, 'arquivou o lote')]); return json({ ok: true }); }
+    if (corpo.acao === 'continuar') { // depois de um erro: o Mac só refaz o que faltou (vídeos já baixados e ouvidos ficam)
+      if (l.status !== 'erro') return erro('Este álbum não está com erro.');
+      await env.DB.batch([env.DB.prepare("UPDATE lotes SET status='preparando', etapa='Continuando de onde parou', erro=NULL, atualizado_em=? WHERE id=?").bind(agora(), l.id), hist(env, l.id, quem, 'pediu para continuar de onde parou')]);
+      return json({ ok: true });
+    }
     if (corpo.acao === 'refazer' && (await um(env, "SELECT id FROM sugestoes WHERE lote_id=? AND status='enviada'", l.id))) return erro('Há cards deste álbum no Trello. Desfaça o envio antes de mandar o agente assistir de novo.');
     if (corpo.acao === 'refazer') { // manda o agente assistir de novo (apaga as sugestões, mantém as falas já transcritas)
       await env.DB.batch([env.DB.prepare('DELETE FROM sugestoes WHERE lote_id=?').bind(l.id), env.DB.prepare('UPDATE itens SET sugestao_id=NULL, papel=NULL, descricao=NULL WHERE lote_id=?').bind(l.id),
