@@ -122,14 +122,14 @@
     return `<details class="trello-con" open><summary>Conectar o Trello</summary>
       <ol class="passos">
         <li>Abra a <a href="https://trello.com/power-ups/admin" target="_blank" rel="noopener noreferrer">página de apps do Trello</a> → <b>Vídeos YAMB</b> → <b>Autenticação do Trello</b> e copie a <b>Chave de API</b>.</li>
-        <li>Cole a chave abaixo e clique em <b>Gerar token</b>. No Trello, clique em <b>Permitir</b> e copie o token que aparecer.</li>
-        <li>Cole o token e clique em <b>Conectar</b>.</li></ol>
+        <li>Cole a chave abaixo e clique em <b>Autorizar no Trello</b>. No Trello, clique em <b>Permitir</b>: você volta para cá já conectado, sem copiar o token.</li></ol>
       <form id="fTrello" class="trello-form" novalidate>
         <label class="campo">Chave de API<input type="password" id="tKey" autocomplete="off" spellcheck="false" placeholder="32 letras e números"></label>
-        <button class="bt" type="button" id="tGera">Gerar token</button>
-        <label class="campo">Token<input type="password" id="tTok" autocomplete="off" spellcheck="false" placeholder="Começa com ATTA…"></label>
-        <button class="bt pri" type="submit" id="tBt">Conectar</button>
-        <p class="erro" id="tErr" role="alert"></p></form>
+        <button class="bt pri" type="button" id="tGera">Autorizar no Trello</button>
+        <p class="erro" id="tErr" role="alert"></p>
+        <details class="manual"><summary>Se não voltar sozinho: colar o token</summary>
+          <div class="trello-form"><label class="campo">Token<input type="password" id="tTok" autocomplete="off" spellcheck="false" placeholder="Começa com ATTA…"></label>
+          <button class="bt" type="submit" id="tBt">Conectar</button></div></details></form>
       <p class="mut" style="font-size:12px;margin:0">A chave e o token ficam guardados cifrados no servidor e não aparecem de novo na tela.</p></details>`;
   }
   function ligaTrello() {
@@ -139,11 +139,14 @@
       const k = $('tKey').value.trim();
       if (!/^[0-9a-f]{32}$/i.test(k)) { $('tErr').textContent = 'Cole primeiro a Chave de API (32 letras e números).'; $('tKey').focus(); return; }
       $('tErr').textContent = '';
-      open('https://trello.com/1/authorize?expiration=never&scope=read,write&response_type=token&name=' + encodeURIComponent('Vídeos YAMB') + '&key=' + k, '_blank', 'noopener');
+      sessionStorage.setItem('trelloKey', k); // só até voltar do Trello
+      location.href = 'https://trello.com/1/authorize?expiration=never&scope=read,write&response_type=token&callback_method=fragment&name=' + encodeURIComponent('Vídeos YAMB')
+        + '&return_url=' + encodeURIComponent(location.origin + '/') + '&key=' + k;
     };
     f.onsubmit = async (e) => {
       e.preventDefault(); $('tErr').textContent = ''; $('tBt').disabled = true; $('tBt').textContent = 'Conferindo…';
-      try { const r = await api('trello', { method: 'POST', body: { key: $('tKey').value.trim(), token: $('tTok').value.trim() } }); eu = await api('eu'); toast('Trello conectado: ' + r.conta); telaInicio(); }
+      const tok = $('tTok').value.trim(); if (!tok) { $('tErr').textContent = 'Clique em Autorizar no Trello (ou cole o token).'; $('tBt').disabled = false; $('tBt').textContent = 'Conectar'; return; }
+      try { const r = await api('trello', { method: 'POST', body: { key: $('tKey').value.trim(), token: tok } }); eu = await api('eu'); toast('Trello conectado: ' + r.conta); telaInicio(); }
       catch (er) { $('tErr').textContent = er.message; $('tBt').disabled = false; $('tBt').textContent = 'Conectar'; }
     };
   }
@@ -305,6 +308,14 @@
     if (h === '#/entrar') return telaEntrar();
     if (!eu) { try { eu = await api('eu'); } catch (e) { return; } }
     $('topo').hidden = false;
+    const tk = /^#token=([A-Za-z0-9]+)/.exec(h); // volta do Trello depois do "Permitir"
+    if (tk) {
+      history.replaceState(null, '', location.pathname + '#/');
+      const key = sessionStorage.getItem('trelloKey'); sessionStorage.removeItem('trelloKey');
+      try { if (!key) throw new Error('Cole a chave de novo e clique em Autorizar no Trello.'); const r = await api('trello', { method: 'POST', body: { key, token: tk[1] } }); eu = await api('eu'); toast('Trello conectado: ' + r.conta); }
+      catch (e) { toast(e.message); }
+      return telaInicio();
+    }
     const m = /^#\/lote\/([a-z0-9]+)/.exec(h);
     try { if (m) await telaLote(m[1]); else await telaInicio(); main.focus({ preventScroll: true }); }
     catch (e) { main.innerHTML = `<p class="vazio">${esc(e.message)}</p>`; }
