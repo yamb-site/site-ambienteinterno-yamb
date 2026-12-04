@@ -4,7 +4,7 @@
    Fase 1: SÓ CONFERÊNCIA. Nada é gravado no Trello e nada é alterado no Google Fotos.
    Login: mesmo usuário e senha do interno, mas só a direção (Gabriel, Yasmim, Vitória). */
 import { EQUIPE, GESTAO } from '../../quadros/src/equipe.js';
-import { trelloLigado, enviaCard, desfazCard } from './trello.js';
+import { trelloLigado, enviaCard, desfazCard, planejamento } from './trello.js';
 
 const DIA = 864e5, SESSAO_DIAS = 30;
 const PAPEIS = ['principal', 'alternativo', 'apoio', 'falso', 'foto', 'audio'];
@@ -166,6 +166,13 @@ async function novoLote(env, url0, quem) {
 async function proc(req, env, p) {
   if (!env.PROC_TOKEN || req.headers.get('authorization') !== 'Bearer ' + env.PROC_TOKEN) return erro('sem acesso', 403);
   const m = req.method, corpo = m === 'POST' ? await req.json().catch(() => ({})) : null;
+  if (p[1] === 'lote' && p[2] && p[3] === 'planejamento' && m === 'GET') { // cards do cliente no Trello, para o agente (só leitura)
+    const l = await um(env, 'SELECT titulo FROM lotes WHERE id=?', p[2]); if (!l) return erro('lote não encontrado', 404);
+    const tz = env.TRELLO_KEY ? null : await trelloSalvo(env);
+    const e2 = tz ? { ...env, TRELLO_KEY: tz.key, TRELLO_TOKEN: tz.token } : env;
+    if (!trelloLigado(e2)) return json({ quadro: null, erro: 'Trello não conectado' });
+    try { return json(await planejamento(e2, l.titulo || '')); } catch (e) { return json({ quadro: null, erro: e.message }); }
+  }
   if (p[1] === 'fila' && m === 'GET') {
     const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND status IN ('na_fila','preparando','analisando') ORDER BY criado_em");
     const out = [];

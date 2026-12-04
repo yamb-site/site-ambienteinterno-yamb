@@ -65,3 +65,37 @@ export async function desfazCard(env, s) {
     await t(env, 'PUT', `/cards/${s.trello_id}`, { desc: a.desc || '', idMembers: (a.idMembers || []).join(','), idLabels: (a.idLabels || []).join(',') });
   }
 }
+
+/* Planejamento do cliente para o agente (só leitura): o site busca de graça e o Mac guarda junto do álbum,
+   assim o Claude não precisa ler o quadro inteiro pelo conector (economiza uso do Claude). */
+const LISTA_FORA = /conclu|postad|publicad|finalizad|arquivad/;
+export async function planejamento(env, titulo) {
+  const qs = await t(env, 'GET', '/members/me/boards?filter=open&fields=name');
+  // acha o quadro pelo nome do álbum: "CASATINI" → "CASATINI - YAMB"; "03 DEZ - CAE" → "CLÍNICA CAE - YAMB"
+  const GENERICO = new Set(['clinica', 'dra', 'dr', 'colegio', 'centro', 'automotivo', 'lavanderia', 'beauty', 'nutri', 'sorvetes', 'acai', 'dos', 'das']);
+  const palavras = (x) => x.replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+  const tp = new Set(palavras(norm(titulo))), tit = ' ' + [...tp].join(' ') + ' ';
+  const cand = qs.filter((q) => /yamb$/.test(norm(q.name))).map((q) => {
+    const cli = norm(q.name).replace(/\s*-\s*yamb$/, ''), pw = palavras(cli);
+    const inteiro = pw.length && (' ' + palavras(norm(titulo)).join(' ') + ' ').includes(' ' + pw.join(' ') + ' ');
+    const pts = pw.filter((w) => w.length >= 3 && !GENERICO.has(w) && tp.has(w)).length;
+    return { q, nota: inteiro ? 100 + pw.length : pts };
+  }).filter((x) => x.nota > 0).sort((a, b) => b.nota - a.nota);
+  if (!cand.length || (cand[1] && cand[1].nota === cand[0].nota))
+    return { quadro: null, quadros: (cand.length ? cand : qs.filter((q) => /yamb$/.test(norm(q.name))).map((q) => ({ q }))).map((x) => x.q.name) };
+  const q = cand[0].q;
+  const [listas, membros, cards] = await Promise.all([
+    t(env, 'GET', `/boards/${q.id}/lists?filter=open&fields=name`),
+    t(env, 'GET', `/boards/${q.id}/members?fields=fullName,username`),
+    t(env, 'GET', `/boards/${q.id}/cards?filter=open&fields=name,desc,idList,idMembers,labels,due`),
+  ]);
+  const nl = Object.fromEntries(listas.map((l) => [l.id, l.name])), nm = Object.fromEntries(membros.map((m) => [m.id, m.fullName]));
+  const usa = cards.filter((c) => !LISTA_FORA.test(norm(nl[c.idList]))).slice(0, 150).map((c) => ({
+    nome: c.name, lista: nl[c.idList], entrega: c.due ? c.due.slice(0, 10) : null,
+    etiquetas: (c.labels || []).map((e) => e.name).filter(Boolean), membros: (c.idMembers || []).map((i) => nm[i]).filter(Boolean),
+    ja_tem_link: /LINK PARA EDITAR/i.test(c.desc || ''), roteiro: String(c.desc || '').slice(0, 500),
+  }));
+  // quem mais aparece nos cards (ajuda a achar o social media do cliente quando não há card que bata com a gravação)
+  const freq = {}; cards.forEach((c) => (c.idMembers || []).forEach((i) => nm[i] && (freq[nm[i]] = (freq[nm[i]] || 0) + 1)));
+  return { quadro: q.name, membros: membros.map((m) => m.fullName), membros_frequentes: Object.entries(freq).sort((a, b) => b[1] - a[1]).map(([n, k]) => n + ' (' + k + ' cards)'), cards: usa };
+}

@@ -130,8 +130,17 @@ def prepara(lote):
     manifesto = [{'n': x['ordem'], 'id': x['id'], 'tipo': TIPO[x['tipo']], 'nome': x.get('nome'), 'hora': x['hora'], 'dur': x.get('dur'), 'fala': x.get('fala'),
                   'arquivo': None if x['tipo'] == 'A' else ('v%03d.jpg' if x['tipo'] == 'V' else 'f%03d.jpg') % x['ordem']} for x in itens]
     json.dump({'lote': lid, 'titulo': lote.get('titulo'), 'itens': manifesto}, open(os.path.join(pasta, 'lote.json'), 'w'), ensure_ascii=False, indent=1)
+    guarda_planejamento(lid, pasta)
     api('lote/%s/estado' % lid, {'status': 'analisando', 'etapa': 'Esperando o agente assistir', 'feitos': len(videos), 'total': len(videos)})
     print('lote pronto para análise:', pasta, flush=True)
+
+
+def guarda_planejamento(lid, pasta):
+    """Cards do cliente no Trello (o site busca de graça), para o agente não precisar ler o quadro pelo conector."""
+    try:
+        json.dump(api('lote/%s/planejamento' % lid), open(os.path.join(pasta, 'planejamento.json'), 'w'), ensure_ascii=False, indent=1)
+    except Exception as e:
+        print('planejamento não veio:', e, flush=True)
 
 
 def limpa_sobras(fila):
@@ -163,6 +172,9 @@ def main():
         fila = api('fila')
         limpa_sobras(fila)
         for lote in fila:
+            pasta = os.path.join(LOTES, lote['id'])
+            if lote['status'] == 'analisando' and os.path.isdir(pasta) and not os.path.exists(os.path.join(pasta, 'planejamento.json')):
+                guarda_planejamento(lote['id'], pasta)
             if lote['status'] in ('na_fila', 'preparando'):
                 try:
                     prepara(lote)
