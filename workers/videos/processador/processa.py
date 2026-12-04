@@ -29,12 +29,28 @@ def api(caminho, corpo=None):
         return json.loads(r.read())
 
 
-def baixa(url, dest):
-    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+def baixa(url, dest, tentativas=5):
+    """Baixa com até 5 tentativas; se a conexão cair ou travar, continua de onde parou."""
     tmp = dest + '.parte'
-    with urllib.request.urlopen(req, timeout=600) as r, open(tmp, 'wb') as f:
-        shutil.copyfileobj(r, f, 1 << 20)
-    os.replace(tmp, dest)
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    for k in range(tentativas):
+        feito = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+        h = {'User-Agent': 'Mozilla/5.0'}
+        if feito:
+            h['Range'] = 'bytes=%d-' % feito
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=90) as r:
+                continua = feito and r.status == 206
+                with open(tmp, 'ab' if continua else 'wb') as f:
+                    shutil.copyfileobj(r, f, 1 << 20)
+            os.replace(tmp, dest)
+            return
+        except Exception as e:
+            if k == tentativas - 1:
+                raise
+            print('download travou (%s), tentando de novo...' % e, flush=True)
+            time.sleep(5 * (k + 1))
 
 
 _modelo = None
