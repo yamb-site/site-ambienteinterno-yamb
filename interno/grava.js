@@ -56,17 +56,32 @@
   const avisa = () => ouvintes.forEach((f) => { try { f(estado); } catch (e) {} });
   const muda = (e) => { estado = e; avisa(); };
 
+  // ARQUIVO (07/12/2026): demandas finalizadas de antes do mês passado saem da planilha (que só cabe ~520 mil caracteres)
+  // e ficam com o YA · Vigia. As telas continuam mostrando essas demandas (marcadas "arquivado"), mas elas nunca são
+  // gravadas de volta na planilha. Se o arquivo não responder, nada muda (só não aparecem as demandas antigas).
+  const URL_ARQUIVO = 'https://yamb-trafego.diretoria-c5d.workers.dev/arquivo';
+  let arq = null, arqEm = 0;
+  async function carregaArquivo() {
+    if (arq && Date.now() - arqEm < 10 * 60e3) return;
+    try { const r = await fetch(URL_ARQUIVO, { cache: 'no-store' }); const j = await r.json(); if (j && Array.isArray(j.itens)) { arq = { itens: j.itens, ids: new Set(j.itens.map((i) => i.id)) }; arqEm = Date.now(); } } catch (e) {}
+  }
+  const finalizada = (i) => i.excluido || i.status === 'Postado' || i.status === 'Não postado';
+  const ehArquivada = (i) => !!(arq && i && arq.ids.has(i.id) && finalizada(i));
+  const semArquivo = (db) => (db && Array.isArray(db.items) && arq && db.items.some(ehArquivada) ? { ...db, items: db.items.filter((i) => !ehArquivada(i)) } : db);
+  const visao = (db) => { const c = copia(db); if (arq && c && Array.isArray(c.items)) { const tem = new Set(c.items.map((i) => i.id)); arq.itens.forEach((i) => { if (!tem.has(i.id)) c.items.push({ ...i, arquivado: true }); }); } return c; };
+
   async function lerRemoto() { const r = await fetch(URL_DADOS + '?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json(); return j; }
 
   async function ler() {
-    const j = await lerRemoto();
+    const [j] = await Promise.all([lerRemoto(), carregaArquivo()]);
     const d = j && j.ok !== false && j.data && Array.isArray(j.data.items) ? j.data : null;
-    if (!d) { muda('erro'); if (cru) return copia(cru); throw new Error((j && j.erro) || 'leitura da planilha falhou'); } // leitura quebrada nunca vira "planilha vazia"
+    if (!d) { muda('erro'); if (cru) return visao(cru); throw new Error((j && j.erro) || 'leitura da planilha falhou'); } // leitura quebrada nunca vira "planilha vazia"
     if (estado === 'erro' && !sujo && !gravando) muda('ok');
     if (d && Array.isArray(d.planos) && d.planos.length) clientes = d.planos.map((p) => normCliente(p.cliente)).filter((c, k, a) => a.indexOf(c) === k);
     if (!gravando && !sujo) { cru = normDb(d); rev = j.rev || rev; }
     else if (d) cru = merge(cru, d); // há mudança local ainda não gravada: junta sem perder nada
-    return copia(cru);
+    cru = semArquivo(cru);
+    return visao(cru);
   }
 
   // A planilha corta o que passa de ~520 mil caracteres (em 01/12 isso apagou tudo). Perto do limite, o histórico das
@@ -90,9 +105,10 @@
     try {
       const j = await lerRemoto();
       if (!j || j.ok === false || !j.data || !Array.isArray(j.data.items)) throw new Error('leitura da planilha falhou: nada gravado');
-      const junto = merge(cru, j && j.data);
-      // trava de segurança: nunca gravar algo menor que o que já está na planilha (a junção só soma)
-      const rem = (j && j.data) || {};
+      await carregaArquivo();
+      const junto = semArquivo(merge(cru, j && j.data)); // o que está no arquivo não volta para a planilha
+      // trava de segurança: nunca gravar algo menor que o que já está na planilha (a junção só soma; o arquivo não conta)
+      const rem = semArquivo((j && j.data) || {});
       if (!junto || !Array.isArray(junto.items) || junto.items.length < (rem.items || []).length || (junto.planos || []).length < (rem.planos || []).length || (junto.storiesFeitos || []).length < (rem.storiesFeitos || []).length)
         throw new Error('gravação barrada pela trava de segurança');
       enxuga(junto);
@@ -107,7 +123,7 @@
     } finally {
       gravando = false;
       if (sujo) { clearTimeout(tentar); tentar = setTimeout(gravar, estado === 'erro' ? 4000 : 300); }
-      window.dispatchEvent(new CustomEvent('grava:salvo', { detail: copia(cru) }));
+      window.dispatchEvent(new CustomEvent('grava:salvo', { detail: visao(cru) }));
     }
   }
 
@@ -119,7 +135,7 @@
     stamp(cru.items, antes.items, 'id'); stamp(cru.planos, antes.planos, 'cliente'); stamp(cru.stories, antes.stories, 'cliente');
     stamp(cru.storiesFeitos, antes.storiesFeitos, 'id'); stamp(cru.avaliacoes, antes.avaliacoes, 'id'); stamp(cru.pagosVideos, antes.pagosVideos, 'id');
     sujo = true; // mudança local pendente: a releitura automática junta em vez de substituir
-    window.dispatchEvent(new CustomEvent('grava:mudou', { detail: copia(cru) }));
+    window.dispatchEvent(new CustomEvent('grava:mudou', { detail: visao(cru) }));
     clearTimeout(tentar); tentar = setTimeout(gravar, 300);
     return new Promise((res) => { const f = (e) => { if (e !== 'salvando') { ouvintes = ouvintes.filter((x) => x !== f); res(e === 'ok'); } }; ouvintes.push(f); });
   }

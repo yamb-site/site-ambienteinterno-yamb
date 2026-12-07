@@ -1,4 +1,4 @@
-import { vigiar, statusVigia } from "./vigia.js";
+import { vigiar, statusVigia, lerArquivo } from "./vigia.js";
 import { buildPushHTTPRequest } from "@pushforge/builder";
 
 // YAMB — serviço intermediário do Painel de Tráfego (Cloudflare Worker).
@@ -78,6 +78,7 @@ export default {
     const url = new URL(request.url);
     if (!env.YAMB_TRAFEGO) return json({ erro: "Armazenamento (KV) não configurado no Worker." }, 500, cors);
     if (url.pathname === "/vigia") return json(await statusVigia(env), 200, cors); // saúde do sistema (sem dados de cliente)
+    if (url.pathname === "/arquivo") return json(await lerArquivo(env), 200, { ...cors, "Cache-Control": "no-store" }); // demandas antigas que saíram da planilha (o interno mostra)
     if (url.pathname.startsWith("/avisos/")) {
       const corpo = request.method === "POST" ? await request.json().catch(() => ({})) : {};
       if (!tokenAvisosOk(env, corpo.token || url.searchParams.get("token"))) return json({ erro: "Não autorizado." }, 401, cors);

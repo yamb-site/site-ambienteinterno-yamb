@@ -47,6 +47,37 @@ export function enxuga(db, dias = 10) {
   return n;
 }
 
+// ARQUIVO (07/12/2026): a planilha só cabe ~520 mil caracteres. Demandas finalizadas (postadas, não postadas ou excluídas)
+// de antes do mês passado saem da planilha e ficam no KV (vigia:arquivo). O interno lê o arquivo em GET /arquivo para
+// continuar mostrando essas demandas, e não as grava de volta. Se um interno antigo as trouxer, o vigia arquiva de novo.
+const ARQ = (env) => P(env) + "arquivo";
+export async function lerArquivo(env) {
+  const t = await env.YAMB_TRAFEGO.get(ARQ(env));
+  return t ? JSON.parse(t) : { itens: [], em: null };
+}
+function corteArquivo() { const b = brasilia(); return Date.UTC(b.getUTCFullYear(), b.getUTCMonth() - 1, 1); } // 1º dia do mês passado
+const diaUTC = (s) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || ""); return m ? Date.UTC(+m[3], m[2] - 1, +m[1]) : Infinity; };
+const arquivavel = (i, corte) => (i.excluido || i.status === "Postado" || i.status === "Não postado") && diaUTC(i.data) < corte;
+
+async function arquivar(env, r, st) {
+  const kv = env.YAMB_TRAFEGO, p = P(env), corte = corteArquivo(), db = r.data;
+  const sai = db.items.filter((i) => arquivavel(i, corte));
+  if (!sai.length) return null;
+  const arq = await lerArquivo(env);
+  await kv.put(p + "antes-arquivo:" + Date.now(), r.texto, { expirationTtl: 120 * 86400 }); // planilha inteira de antes, por garantia
+  const novo = { itens: uneLista(sai, arq.itens, "id"), em: Date.now(), corte: new Date(corte).toISOString().slice(0, 10) };
+  await kv.put(ARQ(env), JSON.stringify(novo)); // primeiro guarda; só depois tira da planilha
+  const confere = await lerArquivo(env), ids = new Set(confere.itens.map((i) => i.id));
+  if (!sai.every((i) => ids.has(i.id))) { st.acoes.push("Arquivo: não consegui confirmar a cópia no arquivo; nada saiu da planilha."); return null; }
+  const fica = { ...db, items: db.items.filter((i) => !(arquivavel(i, corte) && ids.has(i.id))) };
+  const g = await gravarPlanilha(env, fica);
+  if (!g.ok) { st.acoes.push("Arquivo: as demandas foram copiadas, mas a planilha não confirmou a gravação (" + g.erro + ")."); return null; }
+  await kv.put(p + "boa", g.lido.texto, { metadata: { rev: String(g.lido.rev) } });
+  await kv.put(p + "minItens", String(g.lido.data.items.length)); // menos demandas aqui é o arquivo, não um problema
+  st.acoes.push(`Arquivo: ${sai.length} demandas finalizadas de antes de ${novo.corte.split("-").reverse().join("/")} foram para o arquivo (planilha com ${tam(g.lido.data)} caracteres; ${novo.itens.length} no arquivo).`);
+  return g.lido;
+}
+
 async function lerPlanilha(env) {
   try {
     const r = await fetch(env.SHEET_URL + "?t=" + Date.now(), { redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 YAMB-vigia" } });
@@ -76,6 +107,9 @@ async function cuidarPlanilha(env, st) {
   let r = await lerPlanilha(env);
   const encolheu = r.ok && r.data.items.length < Math.max(50, minimo * 0.8);
   if (r.ok && !encolheu) {
+    // demandas finalizadas antigas vão para o arquivo (todo mês, e de novo se algum interno antigo as trouxer de volta)
+    const a = await arquivar(env, r, st).catch((e) => { st.acoes.push("Arquivo falhou: " + e.message); return null; });
+    if (a) r = a;
     // perto do limite de tamanho: enxuga e grava (junta com uma leitura fresca para não perder nada)
     if (tam(r.data) > ENXUGAR) {
       const db = r.data; let n = enxuga(db, 10); if (tam(db) > ENXUGAR) n += enxuga(db, 5);
@@ -101,6 +135,8 @@ async function cuidarPlanilha(env, st) {
   if (!boaTxt) { st.planilha = { ok: false, erro: motivo }; st.problemas.push("Planilha com problema e sem cópia boa para restaurar: " + motivo); return; }
   const boa = JSON.parse(boaTxt).data;
   const db = r.ok ? uneBanco(r.data, boa) : boa; // o que entrou depois da cópia também fica
+  const arqIds = new Set((await lerArquivo(env)).itens.map((i) => i.id)); // o que já está no arquivo não volta para a planilha
+  db.items = db.items.filter((i) => !(arqIds.has(i.id) && arquivavel(i, corteArquivo())));
   if (tam(db) > ENXUGAR) { enxuga(db, 10); if (tam(db) > ENXUGAR) enxuga(db, 5); }
   const g = await gravarPlanilha(env, db);
   if (g.ok) {
