@@ -1,0 +1,28 @@
+name = "yamb-interno"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+# dados.yamb.com.br = banco do ambiente interno (DADOS.md). Fase 2: só leitura, com cópia diária vinda da planilha.
+routes = [{ pattern = "dados.yamb.com.br", custom_domain = true }]
+
+[vars]
+# Planilha do interno (Apps Script): na fase 2 o Worker SÓ LÊ (nunca grava nela)
+SHEET_URL = "https://script.google.com/macros/s/AKfycbyPxkrBAfkxtYeqvce4heiS6zqFl6J702Ab_qR2k3EdYooglJ9ZInXmlY4Md2K4JJXi/exec"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "yamb-interno"
+database_id = "0b408344-e775-4c41-a685-147a8a09354f"
+migrations_dir = "migrations"
+
+# Arquivo do vigia (demandas finalizadas antigas): GET /arquivo do yamb-trafego, pela ligação direta entre Workers
+[[services]]
+binding = "TRAFEGO"
+service = "yamb-trafego"
+
+# Segredos (nunca aqui): SESSAO_SEGREDO (assina o login) · BACKUP_TOKEN (exportar para o yamb-backup e importar na hora)
+
+[triggers]
+# cópia diária planilha → D1, 06:37 de Brasília
+crons = ["37 9 * * *"]

@@ -1,6 +1,6 @@
 # Dados do interno: da planilha (Apps Script) para o D1
 
-Plano da fase 1, escrito em 2026-12-07. **Nada foi mudado ainda.** Cada fase só começa com o OK do dono.
+Plano da fase 1 escrito em 2026-12-07 e aprovado pelo dono em 2026-12-10. **Fase 2 feita em 2026-12-10** (ver "Registro" no fim). Cada fase só começa com o OK do dono.
 
 ## Resumo para o dono
 
@@ -170,3 +170,18 @@ Cada fase tem backup antes, conferência depois e caminho de volta.
 2. Endereço `dados.yamb.com.br` (ou outro nome).
 3. Aposentar o interno antigo na fase 3 (sugestão: sim, depois de conferir que ninguém abre).
 4. Fechar a planilha com senha no Apps Script na fase 4 (é preciso mexer no Google; sugestão: sim).
+
+## Registro
+
+### Fase 2 — feita em 2026-12-10 (só leitura; a equipe não percebe nada)
+- Backup antes: `yamb-backup/dados/interno-antes-d1-20261210-*.json` (planilha rev 1796878502144 + arquivo do vigia), commit local 43c201f no `yamb-backup`.
+- D1 `yamb-interno` (id `0b408344-e775-4c41-a685-147a8a09354f`, conta diretoria) com as tabelas de `workers/interno/migrations/0001_inicial.sql`.
+- Worker `yamb-interno` em **https://dados.yamb.com.br** (código `workers/interno/`). Rotas: `/api/saude` (pública), `/api/entrar`, `/api/sair`, `/api/eu`, `/api/banco` (`?tudo=1`), `/api/mudancas?desde=<rev>`, `/api/arquivo` (no formato do GET /arquivo do vigia), `/api/exportar` e `POST /api/importar` (estas duas só com o token). Gravar responde 403.
+- Segredos no cofre da Cloudflare: `SESSAO_SEGREDO` e `BACKUP_TOKEN`. O token fica só em `~/.yamb-interno-token` (600), para o dono e para o backup.
+- Cópia planilha + arquivo do vigia → D1: todo dia às 06:37 de Brasília (cron) e na hora com `curl -X POST https://dados.yamb.com.br/api/importar -H "Authorization: Bearer $(cat ~/.yamb-interno-token)"`. Só lê a planilha. Mesma regra do interno: por registro, vence o `_u` mais novo; o que muda vai para `versoes`. Nada é apagado do D1.
+- O trabalho com JSON é feito dentro do D1 (`json_each`, `json_group_array`), porque o plano grátis dá 10 ms de processamento por pedido.
+- Conferência: o Worker confere depois de cada cópia (resultado em `/api/saude` → `copia`), e `python3 scripts/d1_confere.py` confere de fora, registro a registro (planilha + arquivo × `/api/exportar`). Primeira cópia: **893 demandas (492 da planilha + 401 do arquivo), 30 planos, 30 stories, 410 stories marcados, 5 avaliações, 6 pagamentos, 30 notificações — tudo confere, nada faltando nem diferente.**
+- Testado no D1 local: cópia repetida não muda nada; registro com `_u` mais velho no D1 volta ao da planilha (e o antigo vai para `versoes`); registro com `_u` mais novo no D1 fica, e a conferência aponta a diferença.
+- Prévia só de leitura: **https://yamb.com.br/interno/previa-d1/** (faixa verde "Prévia do banco novo"). Gerada de `interno/` por `python3 scripts/gera_previa_d1.py`: lê `/api/banco` e `/api/arquivo`, o login de sempre abre também a sessão do banco novo, toda ação mostra "só leitura" e nada é gravado. Sem ir para o app no celular e sem o aviso obrigatório das 8h. Testada no navegador com o D1 local (Painel com os números de dezembro, ação barrada). No ar, só confere a tela de login: entrar exige a senha de alguém da equipe.
+- Publicado com `wrangler pages deploy` (sem push). `/interno/` não mudou (`grava.js?v=arq20261207`).
+- Para conferir: entrar na prévia e comparar com `/interno/` (lembrando que a prévia é a cópia das 06:37 ou da última cópia na hora).
