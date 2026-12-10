@@ -152,3 +152,8 @@ input:focus,select:focus{border-color:var(--gold);outline:none}
 #nCli{max-width:360px}
 .procura{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.procura-res{flex-basis:100%;display:flex;flex-direction:column;gap:8px}
 .procura-lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.procura-lista li{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;padding:6px 10px;border:1px solid var(--linha);border-radius:10px}
+.add-audio{margin:26px 0 0}
+.gira{display:inline-block;width:12px;height:12px;margin-right:8px;border:2px solid var(--linha2);border-top-color:var(--gold);border-radius:50%;animation:gira .8s linear infinite;vertical-align:-1px}
+@keyframes gira{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.gira{animation-duration:2.4s}}
+.etapa-a{color:var(--gold2);font-weight:600}.etapa-a.ok{color:var(--ok,var(--gold2))}

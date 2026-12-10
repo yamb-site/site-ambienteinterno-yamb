@@ -187,6 +187,36 @@ def prepara(lote):
     print('lote pronto para análise:', pasta, flush=True)
 
 
+def prepara_audios(lote):
+    """Áudios gravados à parte que chegaram depois do álbum: baixa, ouve e pede ao site para juntar cada um ao vídeo da mesma fala."""
+    lid = lote['id']
+    pasta = os.path.join(LOTES, lid)
+    os.makedirs(pasta, exist_ok=True)
+    FF = ffmpeg()
+    for x in [x for x in lote['itens'] if x['tipo'] == 'A' and x.get('fala') is None]:
+        mov = os.path.join(pasta, 'a%03d.audio' % x['ordem'])
+        wav = os.path.join(pasta, 'a%03d.wav' % x['ordem'])
+        fala, dur = '', None
+        try:
+            baixa(x['baixar'], mov)
+            info = subprocess.run([FF, '-i', mov], capture_output=True, text=True).stderr
+            m = re.search(r'Duration: (\d+):(\d+):([\d.]+)', info)
+            dur = round(int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)), 1) if m else None
+            subprocess.run([FF, '-y', '-loglevel', 'error', '-i', mov, '-vn', '-ac', '1', '-ar', '16000', wav], check=True)
+            fala = ouve(wav)
+        except Exception as e:
+            if REDE.search(str(e)):
+                raise  # internet: tenta de novo na próxima passada
+            print('audio', x['ordem'], 'não deu para ouvir:', e, flush=True)  # vai para "precisa de vocês"
+        finally:
+            for f in (mov, wav, mov + '.parte'):
+                if os.path.exists(f):
+                    os.remove(f)
+        api('lote/%s/itens' % lid, {'itens': [{'id': x['id'], 'dur': dur, 'fala': fala}]})
+        print('audio', x['ordem'], dur, fala[:80], flush=True)
+    print('juntando áudios:', api('lote/%s/junta-audios' % lid, {}), flush=True)
+
+
 def guarda_planejamento(lid, pasta):
     """Cards do cliente no Trello (o site busca de graça), para o agente não precisar ler o quadro pelo conector."""
     try:
@@ -204,7 +234,7 @@ def limpa_sobras(fila):
                 shutil.rmtree(os.path.join(LOTES, d), ignore_errors=True)
             else:  # restos de uma passada interrompida: vídeo, áudio ou download pela metade
                 for f in os.listdir(os.path.join(LOTES, d)):
-                    if f.endswith(('.mov', '.wav', '.parte')):
+                    if f.endswith(('.mov', '.wav', '.parte', '.audio')):
                         os.remove(os.path.join(LOTES, d, f))
 
 
@@ -225,6 +255,12 @@ def main():
         limpa_sobras(fila)
         for lote in fila:
             pasta = os.path.join(LOTES, lote['id'])
+            if lote.get('audios_pend') and lote['status'] == 'pronto':  # áudios adicionados depois do álbum
+                try:
+                    prepara_audios(lote)
+                except Exception as e:
+                    print('erro nos áudios do lote', lote['id'], e, flush=True)
+                continue
             if lote['status'] == 'analisando' and os.path.isdir(pasta) and not os.path.exists(os.path.join(pasta, 'planejamento.json')):
                 guarda_planejamento(lote['id'], pasta)
             if lote['status'] == 'na_fila' and time.time() * 1000 - (lote.get('criado_em') or 0) < 120000:

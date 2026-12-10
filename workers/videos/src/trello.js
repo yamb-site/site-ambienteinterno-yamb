@@ -82,8 +82,26 @@ export async function enviaCard(env, envio) {
   return { id: c.id, url: c.shortUrl || c.url, novo: true, desc_anterior: null, quadro: q.name, lista: lista.name, avisos };
 }
 
+/* Áudio que chegou depois de o card ir ao Trello: anexo no card + linha "ÁUDIO - link" logo abaixo do LINK PARA EDITAR (e dos outros ÁUDIO).
+   Devolve { desc, anexo } (anexo = id do anexo criado, para o desfazer tirar). */
+export async function poeAudio(env, cardId, link, nome) {
+  const c = await t(env, 'GET', `/cards/${cardId}?fields=desc`);
+  let desc = c.desc || '';
+  if (!desc.includes(link)) {
+    const ls = desc.split('\n'); let k = 0;
+    while (k < ls.length && /^(LINK PARA EDITAR|ÁUDIO) - /.test(ls[k])) k++;
+    ls.splice(k, 0, 'ÁUDIO - ' + link); desc = ls.join('\n');
+    await t(env, 'PUT', `/cards/${cardId}`, { desc });
+  }
+  const a = await anexa(env, cardId, link, nome);
+  return { desc, anexo: a.id };
+}
+export const anexa = (env, cardId, link, nome) => t(env, 'POST', `/cards/${cardId}/attachments`, { url: link, name: nome || 'Áudio' });
+
 export async function desfazCard(env, s) {
   if (!s.trello_id) return;
+  let ax = []; try { ax = JSON.parse(s.anexos || '[]'); } catch (e) {}
+  if (!s.trello_novo) for (const id of ax) await t(env, 'DELETE', `/cards/${s.trello_id}/attachments/${id}`).catch(() => null); // card do planejamento: tira os anexos que o site pôs
   if (s.trello_novo) await t(env, 'PUT', `/cards/${s.trello_id}`, { closed: true });
   else { // volta descrição, membros e etiquetas ao que eram antes
     let a = {}; try { a = JSON.parse(s.desc_anterior || '{}'); } catch (e) {}

@@ -4,7 +4,7 @@
    Fase 1: SÓ CONFERÊNCIA. Nada é gravado no Trello e nada é alterado no Google Fotos.
    Login: mesmo usuário e senha do interno, mas só a direção (Gabriel, Yasmim, Vitória). */
 import { EQUIPE, GESTAO } from '../../quadros/src/equipe.js';
-import { trelloLigado, enviaCard, desfazCard, planejamento, partesCard, quadros, escolheQuadro } from './trello.js';
+import { trelloLigado, enviaCard, desfazCard, planejamento, partesCard, quadros, escolheQuadro, poeAudio, anexa } from './trello.js';
 
 const DIA = 864e5, SESSAO_DIAS = 30;
 const PAPEIS = ['principal', 'alternativo', 'apoio', 'falso', 'foto', 'audio'];
@@ -122,6 +122,18 @@ async function buscaDrive(pid) {
   itens.sort((x, y) => x.em - y.em || String(x.nome).localeCompare(y.nome)).forEach((x, k) => { x.ordem = k + 1; });
   return { albumId: pid, chave: '', titulo: raiz.titulo, itens, incompleto, origem: 'drive' };
 }
+/* arquivo solto do Drive (drive.google.com/file/d/ID/...): id e nome (da página do arquivo) */
+function arquivoDrive(u) {
+  try { const x = new URL(u); if (x.protocol !== 'https:' || x.hostname !== 'drive.google.com') return null; const m = /\/file\/d\/([A-Za-z0-9_-]{10,})/.exec(x.pathname); return m ? m[1] : null; } catch (e) { return null; }
+}
+async function nomeArquivoDrive(id) {
+  try {
+    const r = await fetch('https://drive.google.com/file/d/' + id + '/view', { headers: { 'user-agent': 'Mozilla/5.0', 'accept-language': 'pt-BR,pt;q=0.9' } });
+    if (!r.ok) return null;
+    const t = ((/<title>([^<]*)<\/title>/.exec(await r.text()) || [])[1] || '').replace(/ - Google Drive$/, '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
+    return t && !/^(Google Drive|Entrar|Sign in)/i.test(t) ? t : null;
+  } catch (e) { return null; }
+}
 const horaLocal = (ms, tz) => new Date(ms + (tz || 0)).toISOString().slice(11, 19);
 
 function leAlbum(html, urlFinal) {
@@ -158,9 +170,11 @@ async function buscaAlbum(url) {
   if (!al.itens.length) return { erro: 'O álbum está vazio.' };
   return al;
 }
-const linkItem = (l, id) => (l.origem === 'drive' ? `https://drive.google.com/file/d/${id}/view` : `https://photos.google.com/share/${l.album_id}/photo/${id}?key=${l.chave}`);
+/* x.fonte: o item veio de outro lugar que não o álbum (ex.: áudio do Drive adicionado depois a um álbum do Google Fotos) */
+const origemItem = (l, x) => x.fonte || l.origem;
+const linkItem = (l, x) => (origemItem(l, x) === 'drive' ? `https://drive.google.com/file/d/${x.id}/view` : `https://photos.google.com/share/${l.album_id}/photo/${x.id}?key=${l.chave}`);
 /* de onde o Mac baixa cada item (vídeo inteiro / áudio inteiro / foto pequena) */
-const baixarItem = (l, x) => (l.origem === 'drive' ? (x.tipo === 'F' ? x.base + '=w480-h480' : `https://drive.usercontent.google.com/download?id=${x.id}&export=download&confirm=t`) : x.base + (x.tipo === 'V' ? '=dv' : '=w480-h480'));
+const baixarItem = (l, x) => (origemItem(l, x) === 'drive' ? (x.tipo === 'F' ? x.base + '=w480-h480' : `https://drive.usercontent.google.com/download?id=${x.id}&export=download&confirm=t`) : x.base + (x.tipo === 'V' ? '=dv' : '=w480-h480'));
 
 async function loteCompleto(env, id) {
   const l = await um(env, 'SELECT * FROM lotes WHERE id=?', id);
@@ -170,7 +184,7 @@ async function loteCompleto(env, id) {
     todos(env, 'SELECT * FROM sugestoes WHERE lote_id=? ORDER BY ordem', id),
     todos(env, 'SELECT quem, acao, em FROM historico WHERE lote_id=? ORDER BY id DESC LIMIT 30', id),
   ]);
-  return { lote: l, itens: itens.map((x) => ({ ...x, link: linkItem(l, x.id) })), sugestoes, historico };
+  return { lote: l, itens: itens.map((x) => ({ ...x, link: linkItem(l, x) })), sugestoes, historico };
 }
 
 async function novoLote(env, url0, quem, cliEscolhido) {
@@ -190,6 +204,77 @@ async function novoLote(env, url0, quem, cliEscolhido) {
     .bind(x.id, id, x.ordem, x.tipo, x.em, x.hora, x.dur, x.base, x.larg || null, x.alt || null, x.nome ? txt(x.nome, 200) : null)));
   await env.DB.batch(st);
   return { id };
+}
+
+/* ---------- áudios gravados à parte, adicionados depois ao álbum ---------- */
+const EXT_AUDIO = /\.(m4a|mp3|wav|aac|ogg|opus|flac|aif|aiff|amr|3gp|wma)$/i;
+async function novosAudios(env, l, url0, quem) {
+  const pid = pastaDrive(url0), fid = pid ? null : arquivoDrive(url0);
+  if (!pid && !fid) return { erro: 'Cole o link de uma pasta do Google Drive (drive.google.com/drive/folders/…) ou de um arquivo de áudio do Drive (drive.google.com/file/d/…), compartilhados como "Qualquer pessoa com o link".' };
+  let novos;
+  if (pid) {
+    const al = await buscaDrive(pid); if (al.erro) return al;
+    novos = al.itens.filter((x) => x.tipo === 'A' || (x.tipo !== 'F' && EXT_AUDIO.test(x.nome || '')));
+    if (!novos.length) return { erro: 'Essa pasta não tem áudios.' };
+  } else {
+    const nome = await nomeArquivoDrive(fid);
+    if (!nome) return { erro: 'Não consegui abrir esse arquivo do Drive. Compartilhe como "Qualquer pessoa com o link".' };
+    novos = [{ id: fid, nome, em: agora(), hora: horaLocal(agora(), TZ_BR) }];
+  }
+  const ja = new Set((await todos(env, 'SELECT id FROM itens WHERE lote_id=?', l.id)).map((x) => x.id));
+  novos = novos.filter((x) => !ja.has(x.id));
+  if (!novos.length) return { erro: 'Esses áudios já estão neste álbum.' };
+  const mx = await um(env, 'SELECT max(ordem) o FROM itens WHERE lote_id=?', l.id);
+  let o = (mx && mx.o) || 0;
+  const st = novos.map((x) => env.DB.prepare("INSERT INTO itens (id, lote_id, ordem, tipo, em, hora, dur, base, nome, fonte) VALUES (?,?,?,'A',?,?,NULL,?,?,'drive')")
+    .bind(x.id, l.id, ++o, x.em || agora(), x.hora || null, 'https://lh3.googleusercontent.com/d/' + x.id, txt(x.nome, 200) || null));
+  st.push(env.DB.prepare('UPDATE lotes SET audios_pend=1, atualizado_em=? WHERE id=?').bind(agora(), l.id), hist(env, l.id, quem, 'adicionou ' + novos.length + ' áudio(s) gravado(s) à parte'));
+  await env.DB.batch(st);
+  return { ok: true, n: novos.length };
+}
+
+/* Áudio num conteúdo que já está no Trello: anexo + linha ÁUDIO no card. Devolve o erro (texto) ou null. */
+async function audioNoCard(env, l, s, x, quem) {
+  if (s.status !== 'enviada' || !s.trello_id) return null;
+  if (!trelloLigado(env)) return 'o Trello não está conectado';
+  try {
+    const r = await poeAudio(env, s.trello_id, linkItem(l, x), x.nome || 'Áudio nº ' + x.ordem);
+    let ax = []; try { ax = JSON.parse(s.anexos || '[]'); } catch (e) {}
+    ax.push(r.anexo); s.anexos = JSON.stringify(ax);
+    await env.DB.batch([env.DB.prepare('UPDATE sugestoes SET envio_desc=?, anexos=?, atualizado_em=? WHERE id=?').bind(r.desc, s.anexos, agora(), s.id),
+      hist(env, l.id, quem, 'colocou o áudio nº ' + x.ordem + ' no card do Trello "' + (s.envio_nome || s.titulo) + '"')]);
+    return null;
+  } catch (e) { return e.message; }
+}
+
+/* Junta cada áudio novo ao conteúdo do vídeo com a mesma fala (pares de palavras em comum; sem Claude).
+   Um conteúdo só → entra nele (e, se já está no Trello, vai para o card). Nenhum ou vários → "precisa de vocês". */
+const pares = (t) => { const w = palavras(t), s = new Set(); for (let i = 0; i + 1 < w.length; i++) s.add(w[i] + ' ' + w[i + 1]); return s; };
+async function juntaAudios(env, l) {
+  const its = await todos(env, 'SELECT * FROM itens WHERE lote_id=? AND fora=0', l.id), sugs = await todos(env, 'SELECT * FROM sugestoes WHERE lote_id=?', l.id);
+  const pend = its.filter((x) => x.tipo === 'A' && x.fala != null && !x.sugestao_id && !x.descricao);
+  const vids = its.filter((x) => x.tipo === 'V' && x.sugestao_id && x.fala).map((x) => ({ ...x, p: pares(x.fala) })).filter((x) => x.p.size >= 4);
+  const out = { juntos: 0, sem: 0, trello: 0, falhas: [] };
+  for (const a of pend) {
+    const A = pares(a.fala), notas = {};
+    if (A.size >= 3) vids.forEach((v) => { let c = 0; v.p.forEach((w) => A.has(w) && c++); const n = c / v.p.size; if (c >= 4 && n > (notas[v.sugestao_id] || { n: 0 }).n) notas[v.sugestao_id] = { n, v }; });
+    const bons = Object.entries(notas).filter(([, z]) => z.n >= 0.25).sort((x, y) => y[1].n - x[1].n);
+    const trecho = '"' + String(a.fala || '').slice(0, 140) + (String(a.fala || '').length > 140 ? '…' : '') + '"';
+    if (bons.length !== 1) {
+      const d = !String(a.fala || '').trim() ? 'Não consegui ouvir este áudio (sem fala ou não baixou).'
+        : bons.length ? 'Áudio longo: tem a fala de ' + bons.length + ' conteúdos (' + bons.map(([id]) => '"' + (sugs.find((s) => s.id === id) || {}).titulo + '"').join(', ') + '). Escolha onde entra. Fala: ' + trecho
+        : 'Não achei o vídeo com a mesma fala. O áudio diz: ' + trecho;
+      await roda(env, 'UPDATE itens SET descricao=? WHERE lote_id=? AND id=?', txt(d, 400), l.id, a.id); out.sem++; continue;
+    }
+    const [sid, z] = bons[0], s = sugs.find((x) => x.id === sid);
+    await roda(env, "UPDATE itens SET sugestao_id=?, papel='audio', descricao=? WHERE lote_id=? AND id=?", sid, 'Juntado pela fala: bate ' + Math.round(z.n * 100) + '% com o vídeo nº ' + z.v.ordem + '.', l.id, a.id);
+    out.juntos++;
+    const e = await audioNoCard(env, l, s, a, 'agente');
+    if (s.status === 'enviada') { if (e) { out.falhas.push(a.ordem); await roda(env, 'UPDATE sugestoes SET envio_erro=? WHERE id=?', txt('Atenção: o áudio nº ' + a.ordem + ' não entrou no card do Trello (' + e + '). Use Copiar e cole o link.', 400), s.id); } else out.trello++; }
+  }
+  await env.DB.batch([env.DB.prepare('UPDATE lotes SET audios_pend=0, atualizado_em=? WHERE id=?').bind(agora(), l.id),
+    hist(env, l.id, 'agente', 'juntou ' + out.juntos + ' áudio(s) aos vídeos' + (out.trello ? ' (' + out.trello + ' direto no Trello)' : '') + (out.sem ? '; ' + out.sem + ' em "precisa de vocês"' : ''))]);
+  return out;
 }
 
 const PALAVRA_VAZIA = new Set(['para', 'como', 'mais', 'esse', 'essa', 'isso', 'aqui', 'voce', 'voces', 'gente', 'entao', 'porque', 'quando', 'muito', 'muita', 'tambem', 'ainda', 'agora', 'depois', 'sobre', 'pela', 'pelo', 'nossa', 'nosso', 'seus', 'suas', 'esta', 'estao', 'link', 'editar', 'video', 'reels', 'post', 'story', 'feed', 'card', 'roteiro', 'legenda', 'cliente', 'yamb']);
@@ -212,11 +297,11 @@ async function proc(req, env, p) {
     return json(cls.map((c) => { const e = escolheQuadro(qs, c.nome); return { cliente: c.nome, quadro: e.quadro ? e.quadro.name : null, parecidos: e.quadro ? undefined : (e.quadros || []).slice(0, 4) }; }));
   }
   if (p[1] === 'fila' && m === 'GET') {
-    const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND status IN ('na_fila','preparando','analisando','erro') ORDER BY criado_em"); // 'erro': o Mac guarda o que já fez, para continuar de onde parou
+    const ls = await todos(env, "SELECT * FROM lotes WHERE arquivado=0 AND (status IN ('na_fila','preparando','analisando','erro') OR audios_pend=1) ORDER BY criado_em"); // 'erro': o Mac guarda o que já fez, para continuar de onde parou
     const cls = ls.length ? await clientesInterno(env) : [];
     ls.forEach((l) => { const c = cls.find((x) => x.nome === l.cliente); l.social = c ? c.social : null; l.clientes_interno = cls.map((x) => x.nome); });
     const out = [];
-    for (const l of ls) out.push({ ...l, itens: (await todos(env, 'SELECT id, ordem, tipo, hora, dur, base, fala, nome FROM itens WHERE lote_id=? AND fora=0 ORDER BY ordem', l.id)).map((x) => ({ ...x, link: linkItem(l, x.id), baixar: baixarItem(l, x) })) });
+    for (const l of ls) out.push({ ...l, itens: (await todos(env, 'SELECT id, ordem, tipo, hora, dur, base, fala, nome, fonte FROM itens WHERE lote_id=? AND fora=0 ORDER BY ordem', l.id)).map((x) => ({ ...x, link: linkItem(l, x), baixar: baixarItem(l, x) })) });
     return json(out);
   }
   if (p[1] === 'novo' && m === 'POST') { // o Claude também pode enviar um álbum colado no chat
@@ -236,6 +321,11 @@ async function proc(req, env, p) {
       .bind(Number.isFinite(x.dur) ? x.dur : null, x.fala == null ? null : txt(x.fala, 4000), l.id, txt(x.id, 120)));
     if (st.length) await env.DB.batch(st);
     return json({ ok: true, n: st.length });
+  }
+  if (p[3] === 'junta-audios' && m === 'POST') { // o Mac já ouviu os áudios novos: junta cada um ao vídeo da mesma fala
+    const tz = env.TRELLO_KEY ? null : await trelloSalvo(env), e2 = tz ? { ...env, TRELLO_KEY: tz.key, TRELLO_TOKEN: tz.token } : env;
+    if (l.status !== 'pronto') { await roda(env, 'UPDATE lotes SET audios_pend=0 WHERE id=?', l.id); return json({ ok: true, juntos: 0, nota: 'lote ainda sendo analisado: o agente junta os áudios' }); }
+    return json({ ok: true, ...(await juntaAudios(e2, l)) });
   }
   if (p[3] === 'sugestoes' && m === 'POST') { // o analista entrega o resultado: substitui as sugestões do lote
     const sug = (Array.isArray(corpo.sugestoes) ? corpo.sugestoes : []).slice(0, 300), ids = new Set((await todos(env, 'SELECT id FROM itens WHERE lote_id=? AND fora=0', l.id)).map((x) => x.id));
@@ -259,7 +349,7 @@ async function proc(req, env, p) {
 async function desfaz(env, s, quem) {
   if (s.status !== 'enviada') return null;
   try { await desfazCard(env, s); } catch (e) { return e.message; }
-  await env.DB.batch([env.DB.prepare("UPDATE sugestoes SET status='sugerida', trello_id=NULL, trello_url=NULL, trello_novo=NULL, desc_anterior=NULL, envio_erro=NULL, enviado_em=NULL, enviado_por=NULL, atualizado_em=?, atualizado_por=? WHERE id=?").bind(agora(), quem, s.id),
+  await env.DB.batch([env.DB.prepare("UPDATE sugestoes SET status='sugerida', trello_id=NULL, trello_url=NULL, trello_novo=NULL, desc_anterior=NULL, anexos=NULL, envio_erro=NULL, enviado_em=NULL, enviado_por=NULL, atualizado_em=?, atualizado_por=? WHERE id=?").bind(agora(), quem, s.id),
     hist(env, s.lote_id, quem, (s.trello_novo ? 'arquivou no Trello' : 'tirou o link do card') + ' "' + (s.envio_nome || s.titulo) + '"')]);
   return null;
 }
@@ -308,6 +398,10 @@ async function api(req, env, url) {
   if (p[0] === 'clientes' && m === 'GET') return json(await clientesInterno(env));
   if (p[0] === 'lotes' && !p[1] && m === 'POST') { const r = await novoLote(env, txt(corpo.url, 500), quem, txt(corpo.cliente, 80).toUpperCase()); return r.erro ? erro(r.erro) : json(r); }
   if (p[0] === 'lotes' && p[1] && !p[2] && m === 'GET') { const d = await loteCompleto(env, p[1]); return d ? json(d) : erro('Lote não encontrado.', 404); }
+  if (p[0] === 'lotes' && p[1] && p[2] === 'audios' && m === 'POST') { // áudios gravados à parte, depois do álbum
+    const l = await um(env, 'SELECT * FROM lotes WHERE id=?', p[1]); if (!l) return erro('Lote não encontrado.', 404);
+    const r = await novosAudios(env, l, txt(corpo.url, 500), quem); return r.erro ? erro(r.erro) : json(r);
+  }
   if (p[0] === 'lotes' && p[1] && !p[2] && m === 'PATCH') {
     const l = await um(env, 'SELECT * FROM lotes WHERE id=?', p[1]); if (!l) return erro('Lote não encontrado.', 404);
     if (corpo.acao === 'cliente') { // troca o cliente do álbum (e dos conteúdos que ainda não foram ao Trello)
@@ -386,8 +480,8 @@ async function api(req, env, url) {
     const membros = (Array.isArray(corpo.membros) ? corpo.membros : []).map((x) => txt(x, 80)).filter(Boolean).slice(0, 6);
     // o que vai para o Trello tem de ser exatamente o que foi conferido: data, título e links deste álbum
     if (!s.data || !nome.startsWith(s.data + ' ') || !nome.endsWith(s.titulo || '')) return erro('Digite a data antes de aprovar.');
-    const pri = (/^LINK PARA EDITAR - (\S+)/.exec(desc) || [])[1], ids = await todos(env, 'SELECT id FROM itens WHERE lote_id=?', l.id);
-    if (!pri || !ids.some((x) => linkItem(l, x.id) === pri)) return erro('A descrição não bate com este álbum.');
+    const pri = (/^LINK PARA EDITAR - (\S+)/.exec(desc) || [])[1], ids = await todos(env, 'SELECT id, fonte FROM itens WHERE lote_id=?', l.id);
+    if (!pri || !ids.some((x) => linkItem(l, x) === pri)) return erro('A descrição não bate com este álbum.');
     if (!s.cliente) return erro('Diga o cliente antes de aprovar.');
     if (!formato) return erro('Escolha o formato.');
     // trava: se duas pessoas aprovarem ao mesmo tempo, só um card é criado
@@ -398,6 +492,10 @@ async function api(req, env, url) {
       await env.DB.batch([env.DB.prepare("UPDATE sugestoes SET status='enviada', formato=?, envio_nome=?, envio_desc=?, envio_membros=?, envio_erro=?, trello_id=?, trello_url=?, trello_novo=?, desc_anterior=?, enviado_em=?, enviado_por=?, atualizado_em=?, atualizado_por=? WHERE id=?")
         .bind(formato, nome, desc, JSON.stringify(membros), r.avisos.length ? 'Atenção: ' + r.avisos.join('; ') + '.' : null, r.id, r.url, r.novo ? 1 : 0, r.desc_anterior, agora(), quem, agora(), quem, s.id),
         hist(env, s.lote_id, quem, (r.novo ? 'enviou ao Trello (' + r.quadro + ' · ' + r.lista + ')' : 'colocou o link no card existente de ' + r.quadro) + ' "' + nome + '"')]);
+      // áudios gravados à parte também vão como anexo do card (a linha ÁUDIO já está na descrição)
+      const auds = await todos(env, "SELECT id, ordem, nome, fonte FROM itens WHERE sugestao_id=? AND tipo='A' AND fora=0 AND coalesce(papel,'')<>'falso' ORDER BY ordem", s.id), ax = [];
+      for (const a of auds) { try { ax.push((await anexa(env, r.id, linkItem(l, a), a.nome || 'Áudio nº ' + a.ordem)).id); } catch (e) { r.avisos.push('o áudio nº ' + a.ordem + ' não entrou como anexo'); } }
+      if (ax.length) await roda(env, 'UPDATE sugestoes SET anexos=? WHERE id=?', JSON.stringify(ax), s.id);
       return json({ ok: true, url: r.url, avisos: r.avisos });
     } catch (e) {
       await roda(env, "UPDATE sugestoes SET status='aprovada', envio_erro=?, atualizado_em=?, atualizado_por=? WHERE id=?", txt(e.message, 400), agora(), quem, s.id);
@@ -435,7 +533,14 @@ async function api(req, env, url) {
     const destino = sid ? await um(env, 'SELECT id, status FROM sugestoes WHERE id=? AND lote_id=?', sid, p[1]) : null;
     if (sid && !destino) return erro('Conteúdo não encontrado.', 404);
     const origem = x.sugestao_id ? await um(env, 'SELECT status FROM sugestoes WHERE id=?', x.sugestao_id) : null;
-    if ([destino, origem].some((q) => q && ['enviada', 'enviando'].includes(q.status))) return erro('Esse conteúdo já está no Trello. Use "Desfazer envio" antes de mexer nos itens.');
+    const audioNoEnviado = x.tipo === 'A' && destino && destino.status === 'enviada' && !(origem && ['enviada', 'enviando'].includes(origem.status)); // áudio que chegou depois: vai direto para o card
+    if (!audioNoEnviado && [destino, origem].some((q) => q && ['enviada', 'enviando'].includes(q.status))) return erro('Esse conteúdo já está no Trello. Use "Desfazer envio" antes de mexer nos itens.');
+    if (audioNoEnviado) {
+      const l = await um(env, 'SELECT * FROM lotes WHERE id=?', p[1]), s = await um(env, 'SELECT * FROM sugestoes WHERE id=?', sid);
+      const e = await audioNoCard(env, l, s, x, quem); if (e) return erro('Não consegui pôr o áudio no card do Trello: ' + e, 502);
+      await roda(env, "UPDATE itens SET sugestao_id=?, papel='audio' WHERE lote_id=? AND id=?", sid, p[1], p[2]);
+      return json({ ok: true, trello: true });
+    }
     const papel = sid ? (PAPEIS.includes(corpo.papel) ? corpo.papel : x.tipo === 'F' ? 'foto' : x.tipo === 'A' ? 'audio' : 'apoio') : null;
     await env.DB.batch([env.DB.prepare('UPDATE itens SET sugestao_id=?, papel=? WHERE lote_id=? AND id=?').bind(sid, papel, p[1], p[2]),
       hist(env, p[1], quem, 'moveu o item ' + x.ordem + (sid ? '' : ' para "precisa de vocês"'))]);

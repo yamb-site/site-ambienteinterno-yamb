@@ -176,6 +176,7 @@
     const porSug = {}; dentro.forEach((x) => (porSug[x.sugestao_id || ''] = porSug[x.sugestao_id || ''] || []).push(x));
     const soltos = (porSug[''] || []);
     const TIPO = { V: 'vídeo', F: 'foto', A: 'áudio' };
+    const proxAudio = (dentro.filter((x) => x.tipo === 'A' && x.fonte && x.fala == null).sort((a, b) => a.ordem - b.ordem)[0] || {}).ordem; // o Mac ouve um por vez, em ordem
     const opc = (x) => `<option value="">Precisa de vocês</option>` + d.sugestoes.map((s) => `<option value="${s.id}"${s.id === x.sugestao_id ? ' selected' : ''}>${esc((s.titulo || 'Sem título').slice(0, 40))}</option>`).join('');
     const itemHtml = (x) => `<div class="item ${x.papel || ''}${x.fora ? ' fora' : ''}">
       ${x.fora ? `<button class="tira volta" data-fora="${x.id}" data-v="0" aria-label="Devolver ${TIPO[x.tipo]} nº ${x.ordem} ao álbum" title="Devolver ao álbum">↺</button>`
@@ -187,6 +188,7 @@
       <div class="item-txt"><span class="h">${TIPO[x.tipo][0].toUpperCase() + TIPO[x.tipo].slice(1)} · ${hm(x.hora)} · nº ${x.ordem}</span>
         ${x.nome ? `<span class="d nome-arq">${esc(x.nome)}</span>` : ''}
         ${x.descricao ? `<span class="d">${esc(x.descricao)}</span>` : ''}
+        ${x.tipo === 'A' && x.fonte && !x.sugestao_id && !x.descricao && l.audios_pend ? (x.fala == null ? (x.ordem === proxAudio ? '<span class="d etapa-a"><span class="gira" aria-hidden="true"></span>Ouvindo…</span>' : '<span class="d etapa-a">Na fila para ouvir</span>') : '<span class="d etapa-a ok">Ouvido · juntando ao vídeo</span>') : ''}
         ${x.fala ? `<details><summary>Fala</summary>${esc(x.fala)}</details>` : ''}
         ${x.fora ? '<span class="d" style="color:var(--bad)">Tirado do álbum</span>' : `<label class="sr" for="mv-${x.id}">Mover item ${x.ordem}</label>
         <select id="mv-${x.id}" data-mover="${x.id}">${opc(x)}</select>`}</div></div>`;
@@ -206,6 +208,14 @@
         <div class="barra"><i style="width:${l.status === 'analisando' ? 100 : pc}%"></i></div></div>`;
     }
     if (l.status === 'erro') topo += `<div class="prog"><b style="color:var(--bad)">Deu erro</b><div class="mut">${esc(l.erro || '')}</div></div>`;
+    const juntando = l.audios_pend && l.status === 'pronto';
+    if (juntando) {
+      const fila = dentro.filter((x) => x.tipo === 'A' && x.fonte && !x.sugestao_id && !x.descricao), ouvidos = fila.filter((x) => x.fala != null).length, tot = fila.length;
+      const pc = tot ? Math.round((ouvidos / tot) * 100) : 100, junta = tot && ouvidos === tot;
+      topo += `<div class="prog" role="status"><b><span class="gira" aria-hidden="true"></span>${junta ? 'Juntando os áudios aos vídeos…' : `Ouvindo os áudios · ${ouvidos} de ${tot}`}</b>
+        <div class="mut" style="font-size:12.5px">${ouvidos ? '' : 'Esperando o Mac começar (ele passa a cada 5 min). '}O Mac baixa e ouve cada áudio; no fim, cada um vai para o conteúdo do vídeo com a mesma fala. Se o conteúdo já está no Trello, o áudio entra direto no card (anexo e linha ÁUDIO). O que não bater fica em "Precisa de vocês".</div>
+        <div class="barra"><i style="width:${pc}%"></i></div></div>`;
+    }
 
     const trava = (s) => ['enviada', 'enviando'].includes(s.status);
     let corpo = '';
@@ -252,12 +262,17 @@
       <div class="itens">${dentro.map(itemHtml).join('')}</div>`;
     if (foraL.length) corpo += `<details class="fora-lista"><summary>Tirados do álbum · ${foraL.length}</summary><div class="itens">${foraL.map(itemHtml).join('')}</div></details>`;
 
-    const rodape = `<div class="cab" style="margin-top:26px">${l.status === 'pronto' ? '<button class="bt" id="btNovoSug">Novo conteúdo</button>' : ''}
+    const blocoAudio = `<details class="trello-con add-audio"><summary>Adicionar áudio gravado à parte</summary>
+      <p class="mut" style="font-size:12.5px;margin:6px 0 10px">Cole o link da pasta do Google Drive com os áudios (ou de um áudio só). O agente junta cada áudio ao vídeo com a mesma fala. Se o conteúdo já foi aprovado e está no Trello, o áudio entra direto no card daquela demanda.</p>
+      <form id="fAudio" class="trello-form" novalidate><label class="campo">Link do Drive<input type="url" id="aUrl" placeholder="https://drive.google.com/…" inputmode="url" autocomplete="off"></label>
+      <button class="bt pri" type="submit" id="aBt">Adicionar áudios</button><p class="erro" id="aErr" role="alert"></p></form></details>`;
+    const rodape = blocoAudio + `<div class="cab" style="margin-top:26px">${l.status === 'pronto' ? '<button class="bt" id="btNovoSug">Novo conteúdo</button>' : ''}
       <div class="bts">${d.sugestoes.some((s) => s.status === 'enviada') ? '<button class="bt" id="btDesfazLote">Desfazer envios do álbum</button>' : ''}${l.status === 'erro' ? '<button class="bt pri" id="btContinuar">Continuar de onde parou</button>' : ''}${['pronto', 'erro'].includes(l.status) ? '<button class="bt" id="btRefazer">Assistir de novo</button>' : ''}<button class="bt" id="btArquivar">Arquivar</button></div></div>
       <details class="hist"><summary>Histórico</summary><ul>${d.historico.map((h) => `<li>${dataBr(h.em)} · <b>${esc(h.quem)}</b> ${esc(h.acao)}</li>`).join('')}</ul></details>`;
     main.innerHTML = topo + corpo + rodape;
     liga(d);
-    if (st[1] === 'trab') agenda(() => location.hash === '#/lote/' + id && telaLote(id));
+    if (juntando) { clearTimeout(timer); timer = setTimeout(() => location.hash === '#/lote/' + id && telaLote(id), 5000); } // atualiza a cada 5 s enquanto junta
+    else if (st[1] === 'trab') agenda(() => location.hash === '#/lote/' + id && telaLote(id));
   }
 
   function liga(d) {
@@ -268,7 +283,7 @@
       try { await api('itens/' + l.id + '/' + b.dataset.fora, { method: 'PATCH', body: { fora: b.dataset.v === '1' } }); toast(b.dataset.v === '1' ? 'Tirado do álbum' : 'Devolvido ao álbum'); recarrega(); } catch (er) { toast(er.message); b.disabled = false; }
     }));
     main.querySelectorAll('[data-mover]').forEach((el) => (el.onchange = async () => {
-      try { await api('itens/' + l.id + '/' + el.dataset.mover, { method: 'PATCH', body: { sugestao_id: el.value || null } }); toast('Item movido'); recarrega(); } catch (e) { toast(e.message); }
+      try { const r = await api('itens/' + l.id + '/' + el.dataset.mover, { method: 'PATCH', body: { sugestao_id: el.value || null } }); toast(r.trello ? 'Áudio colocado no card do Trello' : 'Item movido'); recarrega(); } catch (e) { toast(e.message); recarrega(); }
     }));
     main.querySelectorAll('.sug').forEach((art) => {
       const sid = art.dataset.sug, s = d.sugestoes.find((x) => x.id === sid);
@@ -338,6 +353,13 @@
       bdl.disabled = true;
       try { const r = await api('lotes/' + l.id + '/desfazer', { method: 'POST' }); toast(r.desfeitos + ' envio(s) desfeito(s)'); } catch (e) { toast(e.message); }
       recarrega();
+    };
+    const fa = $('fAudio'); if (fa) fa.onsubmit = async (e) => {
+      e.preventDefault(); $('aErr').textContent = ''; const u = $('aUrl').value.trim();
+      if (!u) { $('aErr').textContent = 'Cole o link do Drive.'; return; }
+      $('aBt').disabled = true; $('aBt').textContent = 'Lendo o link…';
+      try { const r = await api('lotes/' + l.id + '/audios', { method: 'POST', body: { url: u } }); toast(r.n + ' áudio(s) adicionado(s). O Mac junta na próxima passada (até 5 min).'); recarrega(); }
+      catch (er) { $('aErr').textContent = er.message; $('aBt').disabled = false; $('aBt').textContent = 'Adicionar áudios'; }
     };
     const bc = $('btContinuar'); if (bc) bc.onclick = async () => { bc.disabled = true; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'continuar' } }); toast('O Mac continua de onde parou na próxima passada (até 5 min).'); recarrega(); } catch (e) { bc.disabled = false; toast(e.message); } };
     const br = $('btRefazer'); if (br) br.onclick = async () => { if (!confirm('O agente vai assistir o álbum de novo e as sugestões atuais (e o que vocês ajustaram) serão apagadas. Continuar?')) return; try { await api('lotes/' + l.id, { method: 'PATCH', body: { acao: 'refazer' } }); recarrega(); } catch (e) { toast(e.message); } };
