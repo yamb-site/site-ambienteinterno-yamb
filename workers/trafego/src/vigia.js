@@ -74,6 +74,7 @@ async function arquivar(env, r, st) {
   if (!g.ok) { st.acoes.push("Arquivo: as demandas foram copiadas, mas a planilha não confirmou a gravação (" + g.erro + ")."); return null; }
   await kv.put(p + "boa", g.lido.texto, { metadata: { rev: String(g.lido.rev) } });
   await kv.put(p + "minItens", String(g.lido.data.items.length)); // menos demandas aqui é o arquivo, não um problema
+  await kv.put("artes:minItens", String(g.lido.data.items.length)); // o robô Trello → interno tem a mesma trava (parou de 07 a 10/12 por isso)
   st.acoes.push(`Arquivo: ${sai.length} demandas finalizadas de antes de ${novo.corte.split("-").reverse().join("/")} foram para o arquivo (planilha com ${tam(g.lido.data)} caracteres; ${novo.itens.length} no arquivo).`);
   return g.lido;
 }
