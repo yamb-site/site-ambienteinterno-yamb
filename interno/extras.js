@@ -387,6 +387,23 @@
   ];
   const colDe = (s) => PCOLS.findIndex((k) => k.st.includes(s)) < 0 ? 0 : PCOLS.findIndex((k) => k.st.includes(s));
   const urlOk = (t) => { t = String(t || '').trim(); if (!t) return ''; if (!/^https?:\/\//i.test(t)) t = 'https://' + t; try { const u = new URL(t); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href : ''; } catch (e) { return ''; } };
+  /* Redes sociais que a YAMB administra para cada cliente (campo "redes" do registro do cliente: [{r, u}]) */
+  const REDES = [
+    { r: 'Instagram', a: 'IG', url: (h) => 'https://instagram.com/' + h },
+    { r: 'Facebook', a: 'FB', url: (h) => 'https://facebook.com/' + h },
+    { r: 'TikTok', a: 'TT', url: (h) => 'https://tiktok.com/@' + h },
+    { r: 'YouTube', a: 'YT', url: (h) => 'https://youtube.com/@' + h },
+    { r: 'LinkedIn', a: 'IN', url: null },
+    { r: 'Threads', a: 'TH', url: (h) => 'https://threads.net/@' + h },
+    { r: 'Pinterest', a: 'PI', url: (h) => 'https://pinterest.com/' + h },
+    { r: 'Google Meu Negócio', a: 'GMN', url: null },
+    { r: 'WhatsApp Business', a: 'WA', url: null },
+    { r: 'Site', a: 'WEB', url: null },
+    { r: 'Tráfego pago', a: 'ADS', url: null },
+  ];
+  const redeDe = (r) => REDES.find((x) => x.r === r) || { r, a: String(r).slice(0, 3).toUpperCase(), url: null };
+  const redeUrl = (x) => { const u = String(x.u || '').trim(); if (!u) return ''; if (/^https?:\/\//i.test(u) || /^www\./i.test(u) || u.includes('/')) return urlOk(u); const f = redeDe(x.r).url; if (f) return f(u.replace(/^@/, '')); return /\.[a-z]{2,}$/i.test(u) ? urlOk(u) : ''; };
+  let pRedes = null, pRasc = null; // cliente com o quadro de redes aberto; o que já foi marcado nele (não se perde quando a tela se atualiza)
   let pLink = null, pDepois = null; // cliente com o campo de link aberto; situação a aplicar depois de anexar
   const pGrava = async (cliente, patch, msg) => { const ok = await window.Grava.setPlanoCampos(cliente, patch); toast(titulo(cliente) + ': ' + msg + (ok ? '.' : ' (vai tentar de novo).')); };
   function pMover(cliente, col) {
@@ -413,8 +430,18 @@
         : p.link
           ? '<div class="pllk"><a href="' + esc(p.link) + '" target="_blank" rel="noopener">' + I('M10 14a5 5 0 007.5.5l3-3a5 5 0 00-7-7l-1.7 1.7M14 10a5 5 0 00-7.5-.5l-3 3a5 5 0 007 7l1.7-1.7', 15) + 'Abrir planejamento</a><button type="button" class="pltroca" data-link="' + cl + '">trocar</button></div>' + (p.linkPor ? '<span class="mut plpor">anexado por ' + esc(primeiro(p.linkPor)) + (p.linkEm ? ' · ' + esc(p.linkEm) : '') + '</span>' : '')
           : '<button type="button" class="pladd" data-link="' + cl + '">' + I('M12 5v14M5 12h14', 15) + 'Anexar link do planejamento</button>';
-      return '<article class="plcard" draggable="' + (pLink !== p.cliente) + '" data-cli="' + cl + '" style="--c:' + col.c + '"><div class="plcli"><span class="plav">' + esc(titulo(p.cliente).slice(0, 1)) + '</span><span class="elip">' + nm + '</span>' +
-        (p.trello ? '<a class="pltr" href="' + esc(p.trello) + '" target="_blank" rel="noopener">Trello</a>' : '') + '</div>' + (info ? '<span class="mut plinfo">' + info + '</span>' : '') + sub + lk +
+      const redes = Array.isArray(p.redes) ? p.redes : [];
+      const rd = pRedes === p.cliente
+        ? '<form class="plredes-ed" data-redes-form="' + cl + '"><b class="plrt">Redes sociais que administramos</b>' + REDES.map((x, j) => { const at = (pRasc || redes).find((y) => y.r === x.r); const id = 'pl-r-' + j + '-' + cl.replace(/[^A-Za-z0-9]/g, '');
+            return '<div class="plrl"><label><input type="checkbox" data-r="' + esc(x.r) + '"' + (at ? ' checked' : '') + '> ' + esc(x.r) + '</label><label class="sr" for="' + id + '">Perfil ou link de ' + esc(x.r) + '</label><input id="' + id + '" type="text" autocomplete="off" spellcheck="false" data-u="' + esc(x.r) + '" placeholder="@perfil ou link" value="' + esc(at ? at.u || '' : '') + '"></div>'; }).join('') +
+          '<div class="plrb"><button type="submit" class="botao">Salvar</button><button type="button" class="chip" data-redes-cancela>Cancelar</button></div></form>'
+        : redes.length
+          ? '<div class="plredes"><span class="plrt">Redes</span>' + redes.map((x) => { const u = redeUrl(x), d = redeDe(x.r), tt = esc(x.r + (x.u ? ' · ' + x.u : ''));
+              return u ? '<a class="plr" href="' + esc(u) + '" target="_blank" rel="noopener" title="' + tt + '">' + d.a + (x.u && !/^https?:/i.test(x.u) ? ' <span>' + esc(x.u) + '</span>' : '') + '</a>' : '<span class="plr" title="' + tt + '">' + d.a + (x.u ? ' <span>' + esc(x.u) + '</span>' : '') + '</span>'; }).join('') +
+            '<button type="button" class="pltroca" data-redes="' + cl + '">editar</button></div>'
+          : '<button type="button" class="pladd plradd" data-redes="' + cl + '">' + I('M12 5v14M5 12h14', 15) + 'Redes sociais</button>';
+      return '<article class="plcard" draggable="' + (pLink !== p.cliente && pRedes !== p.cliente) + '" data-cli="' + cl + '" style="--c:' + col.c + '"><div class="plcli"><span class="plav">' + esc(titulo(p.cliente).slice(0, 1)) + '</span><span class="elip">' + nm + '</span>' +
+        (p.trello ? '<a class="pltr" href="' + esc(p.trello) + '" target="_blank" rel="noopener">Trello</a>' : '') + '</div>' + (info ? '<span class="mut plinfo">' + info + '</span>' : '') + sub + lk + rd +
         '<div class="plmov">' + (k > 0 ? '<button type="button" class="chip" data-mov="' + (k - 1) + '" aria-label="Mover ' + nm + ' para ' + PCOLS[k - 1].nome + '">← ' + PCOLS[k - 1].nome + '</button>' : '<span></span>') +
         (k < 2 ? '<button type="button" class="chip" data-mov="' + (k + 1) + '" aria-label="Mover ' + nm + ' para ' + PCOLS[k + 1].nome + '">' + PCOLS[k + 1].nome + ' →</button>' : '') + '</div></article>';
     };
@@ -424,7 +451,17 @@
     const B = $('plBoard');
     B.querySelectorAll('[data-sub]').forEach((sel) => { sel.onchange = () => { sel.blur(); sel.disabled = true; pGrava(sel.dataset.sub, { status: sel.value }, sel.value); }; });
     B.querySelectorAll('[data-mov]').forEach((b) => { b.onclick = () => pMover(b.closest('.plcard').dataset.cli, +b.dataset.mov); });
-    B.querySelectorAll('[data-link]').forEach((b) => { b.onclick = () => { pLink = b.dataset.link; pDepois = null; pintaPlan(); }; });
+    B.querySelectorAll('[data-link]').forEach((b) => { b.onclick = () => { pLink = b.dataset.link; pDepois = null; pRedes = null; pintaPlan(); }; });
+    B.querySelectorAll('[data-redes]').forEach((b) => { b.onclick = () => { pRedes = b.dataset.redes; pRasc = null; pLink = pDepois = null; pintaPlan(); }; });
+    B.querySelectorAll('[data-redes-cancela]').forEach((b) => { b.onclick = () => { pRedes = pRasc = null; pintaPlan(); }; });
+    B.querySelectorAll('[data-redes-form]').forEach((f) => {
+      const lerForm = () => [...f.querySelectorAll('input[data-r]')].filter((c) => c.checked).map((c) => { const i = [...f.querySelectorAll('input[data-u]')].find((k) => k.dataset.u === c.dataset.r); return { r: c.dataset.r, u: (i ? i.value : '').trim().slice(0, 200) }; });
+      f.querySelectorAll('input[data-u]').forEach((i) => { i.oninput = () => { const c = [...f.querySelectorAll('input[data-r]')].find((k) => k.dataset.r === i.dataset.u); if (c && i.value.trim()) c.checked = true; pRasc = lerForm(); }; });
+      f.querySelectorAll('input[data-r]').forEach((c) => { c.onchange = () => { pRasc = lerForm(); }; });
+      f.onsubmit = (e) => { e.preventDefault(); const cli = f.dataset.redesForm;
+        const redes = lerForm();
+        pRedes = pRasc = null; pGrava(cli, { redes, redesPor: quem, redesEm: new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) }, redes.length ? 'redes sociais salvas (' + redes.length + ')' : 'redes sociais apagadas'); };
+    });
     B.querySelectorAll('[data-cancela]').forEach((b) => { b.onclick = () => { pLink = pDepois = null; pintaPlan(); }; });
     B.querySelectorAll('[data-form]').forEach((f) => {
       const inp = f.querySelector('input'); inp.focus();
