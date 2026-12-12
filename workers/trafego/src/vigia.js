@@ -203,15 +203,17 @@ async function cuidarMeta(env, st, statusToken) {
 }
 
 // aviso no sino do interno (só quando um problema aparece ou some; nunca repete)
-async function avisar(env, textos) {
+// Também usado pelo resumo diário do tráfego (kind "YA · Tráfego").
+export async function avisar(env, textos, kind = "YA · Vigia") {
   if (!textos.length) return;
   const r = await lerPlanilha(env);
-  if (!r.ok) return; // planilha fora: o aviso fica no /vigia
+  if (!r.ok) return false; // planilha fora: o aviso fica no /vigia
   const b = brasilia(), ts = String(b.getUTCDate()).padStart(2, "0") + "/" + String(b.getUTCMonth() + 1).padStart(2, "0") + " " + String(b.getUTCHours()).padStart(2, "0") + ":" + String(b.getUTCMinutes()).padStart(2, "0");
   const agora = Date.now();
-  const novas = textos.map((t, k) => ({ id: "n" + (agora + k), to: ["indicadores"], kind: "YA · Vigia", by: "gabriel", text: t, ts }));
+  const novas = textos.map((t, k) => ({ id: "n" + (agora + k), to: ["indicadores"], kind, by: "gabriel", text: t, ts }));
   const db = { ...r.data, notifs: [...novas, ...(r.data.notifs || [])].slice(0, 30) };
-  await gravarPlanilha(env, db).catch(() => {});
+  const g = await gravarPlanilha(env, db).catch(() => null);
+  return !!(g && g.ok);
 }
 
 export async function vigiar(env, { statusToken } = {}) {

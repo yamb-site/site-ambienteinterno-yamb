@@ -1,4 +1,4 @@
-import { vigiar, statusVigia, lerArquivo } from "./vigia.js";
+import { vigiar, statusVigia, lerArquivo, avisar } from "./vigia.js";
 import { buildPushHTTPRequest } from "@pushforge/builder";
 
 // YAMB — serviço intermediário do Painel de Tráfego (Cloudflare Worker).
@@ -38,11 +38,18 @@ const PERIODOS = ["today", "yesterday", "last_7d", "last_30d", "this_month", "la
 const METRICAS = "spend,impressions,reach,frequency,clicks,inline_link_clicks,ctr,cpc,cpm,actions";
 const CAMPOS_CAMPANHA = "id,name,objective,status,effective_status,daily_budget,lifetime_budget,budget_remaining,start_time,stop_time";
 const CAMPOS_CONJUNTO = "id,name,campaign_id,status,effective_status,daily_budget,lifetime_budget,optimization_goal,billing_event,start_time,end_time,targeting{age_min,age_max,genders,geo_locations{cities,regions,countries}}";
-const CAMPOS_ANUNCIO = "id,name,adset_id,campaign_id,status,effective_status,creative{id,title,body,thumbnail_url,image_url,object_type,call_to_action_type}";
+const CAMPOS_ANUNCIO = "id,name,adset_id,campaign_id,status,effective_status,ad_review_feedback,updated_time,creative{id,title,body,thumbnail_url,image_url,object_type,call_to_action_type}";
 const CAMPOS_CONTA = "id,account_id,name,account_status,currency,business_name,timezone_name,disable_reason";
+// Saúde da conta: limite de gastos, orçamento mínimo e forma de pagamento (se o Meta recusar algum, volta para CAMPOS_CONTA).
+const CAMPOS_CONTA_SAUDE = CAMPOS_CONTA + ",spend_cap,amount_spent,min_daily_budget,funding_source";
+const CAMPOS_CONJ_RESUMO = "id,name,campaign_id,effective_status,daily_budget,lifetime_budget,end_time";
+const CAMPOS_ANUNCIO_PROBLEMA = "id,name,campaign_id,adset_id,effective_status,ad_review_feedback,updated_time";
 const ATIVOS = JSON.stringify(["ACTIVE", "IN_PROCESS", "WITH_ISSUES"]);
 const ATIVOS_E_PAUSADOS = JSON.stringify(["ACTIVE", "IN_PROCESS", "WITH_ISSUES", "PAUSED", "ADSET_PAUSED", "CAMPAIGN_PAUSED"]);
 const NO_AR = new Set(["ACTIVE", "IN_PROCESS", "WITH_ISSUES"]);
+// Anúncios parados pelo Meta: entram na lista de anúncios do cliente e viram alerta (não mexem nos totais, que vêm das campanhas).
+const ANUNCIO_PROBLEMA = ["DISAPPROVED", "PENDING_REVIEW", "WITH_ISSUES", "PENDING_BILLING_INFO"];
+const ANUNCIOS_LISTA = JSON.stringify(["ACTIVE", "IN_PROCESS", "WITH_ISSUES", "PAUSED", "ADSET_PAUSED", "CAMPAIGN_PAUSED", "DISAPPROVED", "PENDING_REVIEW", "PENDING_BILLING_INFO"]);
 const ROTAS_ESCRITA = ["/decidir", "/desfazer", "/editar", "/config", "/push/inscrever", "/push/sair", "/push/teste", "/avisos/inscrever", "/avisos/sair", "/avisos/teste", "/entrar", "/sair", "/acessos/salvar", "/acessos/remover"];
 // O que o cliente pode pedir (tudo só leitura e filtrado pelas contas dele).
 const ROTAS_CLIENTE = ["/eu", "/sair", "/contas", "/painel", "/cliente", "/instagram", "/instagram/perfil"];
@@ -126,7 +133,7 @@ export default {
         return json(quem.papel === "cliente" ? { ...c, contas: c.contas.filter((x) => quem.contas.includes(x.id)) } : c, 200, cors);
       }
       if (url.pathname === "/painel") {
-        const g = await comCache(ctx, "painel4:" + periodo, () => painel(env, periodo));
+        const g = await comCache(ctx, "painel5:" + periodo, () => painel(env, periodo));
         return json(quem.papel === "cliente" ? painelDoCliente(g, quem.contas) : g, 200, cors);
       }
       if (url.pathname === "/instagram") {
@@ -146,7 +153,7 @@ export default {
         const id = url.searchParams.get("id") || "";
         if (!/^act_\d+$/.test(id)) return json({ erro: "Conta inválida." }, 400, cors);
         if (quem.papel === "cliente" && !quem.contas.includes(id)) return json({ erro: "Essa conta não é do seu acesso." }, 403, cors);
-        const d = await comCache(ctx, "cliente3:" + id + ":" + periodo, () => cliente(env, id, periodo));
+        const d = await comCache(ctx, "cliente4:" + id + ":" + periodo, () => cliente(env, id, periodo));
         return json(quem.papel === "cliente" ? semAnalise(d) : d, 200, cors);
       }
       return json({ erro: "Endereço desconhecido.", enderecos: ["/painel?periodo=last_7d", "/cliente?id=act_...", "/contas", "/token"] }, 404, cors);
@@ -234,38 +241,106 @@ const insights = (env, conta, params) => todasPaginas(env, `${conta}/insights`, 
 
 const STATUS_CONTA = { 1: "Ativa", 2: "Desativada", 3: "Pagamento pendente", 7: "Em análise de risco", 8: "Liquidação pendente", 9: "Em período de carência", 100: "Fechamento pendente", 101: "Fechada" };
 
+// Por que a conta está desativada (disable_reason do Meta), em português.
+const MOTIVO_CONTA = {
+  1: "anúncios contra as políticas do Meta", 2: "em análise de propriedade intelectual", 3: "risco no pagamento", 4: "encerrada por atividade suspeita",
+  5: "em análise do Meta", 6: "problema de integridade do portfólio empresarial", 7: "fechada de vez", 8: "conta de revenda sem uso", 9: "conta sem uso",
+  10: "conta guarda-chuva", 11: "portfólio empresarial contra as políticas", 12: "dados da conta considerados falsos", 13: "desligada da empresa responsável",
+  14: "em análise (mensagens)", 15: "conta invadida (acesso comprometido)",
+};
+const DESATIVADA_SEM_ALERTA = new Set([7, 8, 9]); // fechada de vez ou sem uso: aparece na lista, mas não vira alerta
+const linkGerenciador = (id) => `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${String(id).replace(/^act_/, "")}`;
+
 async function contas(env) {
-  const lista = await todasPaginas(env, "me/adaccounts", { fields: CAMPOS_CONTA });
+  let lista, completa = true;
+  try { lista = await todasPaginas(env, "me/adaccounts", { fields: CAMPOS_CONTA_SAUDE }); }
+  catch (e) {
+    if (/venceu|limitou/.test(e.message)) throw e;
+    completa = false; lista = await todasPaginas(env, "me/adaccounts", { fields: CAMPOS_CONTA });
+  }
+  // Contas que o Meta não lista em me/adaccounts (ex.: pedem autenticação de segurança): segredo CONTAS_EXTRAS = "act_1,act_2".
+  // Cada uma é lida direto; se o Meta recusar, entra como "sem acesso" em vez de sumir.
+  const extras = String(env.CONTAS_EXTRAS || "").split(/[\s,;]+/).filter((x) => /^act_\d+$/.test(x) && !lista.some((c) => c.id === x));
+  const semAcesso = [];
+  for (const id of extras) {
+    try { lista.push(await pegar(env, id, { fields: completa ? CAMPOS_CONTA_SAUDE : CAMPOS_CONTA })); }
+    catch (e) {
+      if (/venceu/.test(e.message)) throw e;
+      semAcesso.push({ id, nome: "Conta " + id.replace(/^act_/, ""), empresa: null, moeda: "BRL", status: "Sem acesso", ativa: false, semAcesso: true, erro: e.message,
+        codigo: /limitou/.test(e.message) ? 4 : 0, gerenciador: linkGerenciador(id), avisos: [] });
+    }
+  }
   return {
     atualizado: new Date().toISOString(),
-    contas: lista.map((c) => ({
-      id: c.id, nome: c.name, empresa: c.business_name || null, moeda: c.currency, fuso: c.timezone_name || null,
-      status: STATUS_CONTA[c.account_status] || String(c.account_status), ativa: c.account_status === 1,
-    })),
+    contas: [...lista.map((c) => {
+      const conta = {
+        id: c.id, nome: c.name, empresa: c.business_name || null, moeda: c.currency, fuso: c.timezone_name || null,
+        status: STATUS_CONTA[c.account_status] || String(c.account_status), ativa: c.account_status === 1, codigoStatus: c.account_status,
+        motivo: c.account_status !== 1 && c.disable_reason ? MOTIVO_CONTA[c.disable_reason] || "motivo " + c.disable_reason : null,
+        minDiario: completa && c.min_daily_budget != null ? Number(c.min_daily_budget) / 100 : null,
+        limite: completa && Number(c.spend_cap) > 0 ? { limite: Number(c.spend_cap) / 100, gasto: Number(c.amount_spent || 0) / 100 } : null,
+        semPagamento: completa && c.account_status === 1 && !c.funding_source,
+        gerenciador: linkGerenciador(c.id),
+      };
+      if (conta.limite) conta.limite.pct = Math.round(conta.limite.gasto / conta.limite.limite * 100);
+      conta.avisos = avisosConta(conta, c.disable_reason);
+      return conta;
+    }), ...semAcesso],
   };
+}
+
+// Alertas da própria conta (status, pagamento, limite de gastos). Valem para a visão geral, o resumo e o detalhe.
+const AVISO_SEM_PAGAMENTO = "Conta sem forma de pagamento cadastrada";
+function avisosConta(c, motivoCodigo) {
+  const a = [], m = c.moeda;
+  const st = c.codigoStatus;
+  if (st === 3) a.push({ nivel: "alto", texto: "Pagamento pendente: a conta não veicula até quitar a fatura" });
+  else if (st === 7) a.push({ nivel: "alto", texto: "Conta em análise de risco pelo Meta" });
+  else if (st === 8) a.push({ nivel: "alto", texto: "Pagamento em liquidação: confira a forma de pagamento" });
+  else if (st === 9) a.push({ nivel: "alto", texto: "Pagamento atrasado (período de carência): quite para os anúncios não pararem" });
+  else if (st === 100) a.push({ nivel: "medio", texto: "Conta em fechamento" });
+  else if (st === 2 && !DESATIVADA_SEM_ALERTA.has(motivoCodigo)) a.push({ nivel: "alto", texto: "Conta desativada" + (c.motivo ? ": " + c.motivo : "") });
+  if (c.limite && c.limite.pct >= 100) a.push({ nivel: "alto", texto: `Limite de gastos da conta atingido (${dinheiro(c.limite.gasto, m)} de ${dinheiro(c.limite.limite, m)}): os anúncios param` });
+  else if (c.limite && c.limite.pct >= 90) a.push({ nivel: "medio", texto: `Limite de gastos da conta em ${c.limite.pct}% (${dinheiro(c.limite.gasto, m)} de ${dinheiro(c.limite.limite, m)})` });
+  if (c.semPagamento) a.push({ nivel: "medio", texto: AVISO_SEM_PAGAMENTO });
+  return a;
 }
 
 // ---------------------------------------------------------------- visão geral
 
+// Contas que o painel consulta: ativas e em período de carência (ainda veiculam enquanto o pagamento está atrasado).
+const consultavel = (c) => !c.semAcesso && (c.ativa || c.codigoStatus === 9);
+const POR_CONTA = 8;
+
 async function painel(env, periodo) {
   const r = intervalos(periodo);
   const { contas: lista } = await contas(env);
-  const ativas = lista.filter((c) => c.ativa);
-  // 4 consultas por conta, todas num lote só: o Worker gratuito aceita no máximo 50 pedidos externos por vez.
+  const ativas = lista.filter(consultavel);
+  const hoje = intervalos("today").atual, sete = intervalos("last_7d").atual;
+  // 8 consultas por conta, em lotes de 50: o Worker gratuito aceita no máximo 50 pedidos externos por vez.
   const consultas = ativas.flatMap((c) => [
     rel(`${c.id}/campaigns`, { fields: CAMPOS_CAMPANHA, effective_status: ATIVOS, limit: "200" }),
     rel(`${c.id}/insights`, { level: "campaign", time_range: faixa(r.atual), fields: "campaign_id,campaign_name,objective," + METRICAS, limit: "500" }),
     rel(`${c.id}/insights`, { level: "account", time_range: faixa(r.anterior), fields: METRICAS }),
     rel(`${c.id}/insights`, { level: "account", time_range: faixa(r.atual), fields: METRICAS, breakdowns: "publisher_platform" }),
     rel(`${c.id}/insights`, { level: "campaign", time_range: faixa(r.anterior), fields: "campaign_id,spend,actions", limit: "500" }),
+    // extras (se falharem, a conta continua aparecendo): conjuntos no ar, anúncios parados pelo Meta, gasto de hoje e dos últimos 7 dias
+    rel(`${c.id}/adsets`, { fields: CAMPOS_CONJ_RESUMO, effective_status: ATIVOS, limit: "200" }),
+    rel(`${c.id}/ads`, { fields: CAMPOS_ANUNCIO_PROBLEMA, effective_status: JSON.stringify(ANUNCIO_PROBLEMA), limit: "100" }),
+    rel(`${c.id}/insights`, { level: "account", time_ranges: JSON.stringify([hoje, sete]), fields: "spend,actions" }),
   ]);
   const resp = await lote(env, consultas);
   const porConta = ativas.map((c, i) => {
-    const [camp, ins, ant, plat, insAnt] = resp.slice(i * 5, i * 5 + 5);
+    const [camp, ins, ant, plat, insAnt, conj, anun, rapido] = resp.slice(i * POR_CONTA, i * POR_CONTA + POR_CONTA);
     const erro = [camp, ins, ant, plat, insAnt].find((x) => x.erro);
-    if (erro) return { ...c, erro: erro.erro, campanhas: [], totais: somar([]), anterior: null, plataformas: [], saude: null };
-    return montarConta(c, camp.data, ins.data, ant.data, plat.data, insAnt.data, r.dias);
-  });
+    if (erro) return contaSemDados(c, erro);
+    const k = montarConta(c, camp.data, ins.data, ant.data, plat.data, insAnt.data, r.dias);
+    completarConta(k, conj.data || [], anun.data || [], rapido.data || [], hoje, sete);
+    const falhas = [conj, anun, rapido].filter((x) => x.erro).map((x) => x.erro);
+    if (falhas.length) k.falhas = falhas;
+    k.saude = saude(k);
+    return k;
+  }).concat(lista.filter((c) => c.semAcesso).map((c) => contaSemDados(c, { erro: c.erro, codigo: c.codigo })));
   const campanhas = porConta.flatMap((c) => c.campanhas);
   return {
     atualizado: new Date().toISOString(), periodo, intervalo: r,
@@ -274,8 +349,91 @@ async function painel(env, periodo) {
     categorias: agrupar(campanhas, (k) => k.categoria),
     plataformas: juntarPlataformas(porConta.flatMap((c) => c.plataformas)),
     contas: porConta,
-    contasInativas: lista.filter((c) => !c.ativa),
+    contasInativas: lista.filter((c) => !consultavel(c) && !c.semAcesso),
   };
+}
+
+// Conta que o Meta não deixou ler (ex.: pede autenticação de segurança): continua na lista, como "sem acesso".
+function contaSemDados(c, erro) {
+  const limitado = [4, 17, 613, 80004].includes(erro.codigo);
+  return { ...c, erro: erro.erro, semAcesso: !limitado, campanhas: [], totais: somar([]), anterior: null, plataformas: [], saude: null, ativas: 0,
+    avisos: [...(c.avisos || []), { nivel: limitado ? "medio" : "alto", texto: limitado ? "O Meta limitou as consultas desta conta por alguns minutos" : "Sem acesso pela API: abrir no Gerenciador de Anúncios (" + erro.erro.replace(/^Meta: /, "") + ")" }] };
+}
+
+const diasAte = (iso) => Math.ceil((new Date(iso) - Date.now()) / 864e5);
+
+// Quando a campanha termina: a data dela; sem data, a última data dos conjuntos no ar (se todos tiverem data).
+function fimEfetivo(k, conjs) {
+  if (k.fim) return k.fim;
+  if (!conjs.length || conjs.some((s) => !s.end_time)) return null;
+  return conjs.map((s) => s.end_time).sort().pop();
+}
+
+// Motivo da reprovação (ad_review_feedback), como o Meta escreve.
+function motivoAnuncio(f) {
+  if (!f) return null;
+  const partes = [];
+  for (const [k, v] of Object.entries(f.global || {})) partes.push(v ? `${k}: ${v}` : k);
+  for (const [lugar, m] of Object.entries(f.placement_specific || {})) for (const k of Object.keys(m || {})) partes.push(`${k} (${lugar})`);
+  return partes.join(" · ").replace(/\s+/g, " ").slice(0, 300) || null;
+}
+
+// Alerta de um anúncio parado pelo Meta (null se estiver tudo certo ou se a análise for recente).
+function alertaAnuncio(a) {
+  const nome = `“${a.name}”`, motivo = motivoAnuncio(a.ad_review_feedback);
+  if (a.effective_status === "DISAPPROVED") return { nivel: "alto", texto: `Anúncio reprovado ${nome}` + (motivo ? ` — motivo: ${motivo}` : "") };
+  if (a.effective_status === "WITH_ISSUES") return { nivel: "alto", texto: `Anúncio com problema ${nome}` + (motivo ? ` — ${motivo}` : "") };
+  if (a.effective_status === "PENDING_BILLING_INFO") return { nivel: "alto", texto: `Anúncio parado esperando a forma de pagamento ${nome}` };
+  if (a.effective_status === "PENDING_REVIEW") {
+    const horas = a.updated_time ? (Date.now() - new Date(a.updated_time)) / 3600e3 : 0;
+    if (horas >= 24) return { nivel: "medio", texto: `Anúncio em análise há mais de ${horas >= 48 ? Math.floor(horas / 24) + " dias" : "24h"} ${nome}` };
+  }
+  return null;
+}
+
+const alertaMinimo = (onde, valor, min, m) => (min && valor != null && valor > 0 && valor < min
+  ? { nivel: "medio", texto: `${onde}: orçamento diário de ${dinheiro(valor, m)} abaixo do mínimo da conta (${dinheiro(min, m)})` } : null);
+
+// Acrescenta à conta da visão geral: orçamento do dia, próxima campanha a terminar, gasto de hoje e 7 dias,
+// anúncios parados pelo Meta e orçamento abaixo do mínimo.
+function completarConta(c, conjuntos, anuncios, rapido, hoje, sete) {
+  const m = c.moeda, porCamp = {};
+  for (const s of conjuntos) (porCamp[s.campaign_id] = porCamp[s.campaign_id] || []).push(s);
+  const conjNoAr = new Set(conjuntos.map((s) => s.id));
+  let orcamento = 0, proximo = null;
+  for (const k of c.campanhas) {
+    if (!k.ativaAgora) continue;
+    const cs = porCamp[k.id] || [];
+    k.orcamentoDia = k.orcamentoDiario != null ? k.orcamentoDiario : cs.reduce((t, s) => t + (centavos(s.daily_budget) || 0), 0) || null;
+    orcamento += k.orcamentoDia || 0;
+    const fim = fimEfetivo(k, cs);
+    k.alertas = k.alertas.filter((x) => x.texto !== "Termina em menos de 3 dias");
+    if (fim && new Date(fim) > Date.now()) {
+      k.fimEfetivo = fim;
+      const d = diasAte(fim);
+      if (d <= 3) k.alertas.push({ nivel: "baixo", texto: d <= 1 ? "Termina hoje ou amanhã" : `Termina em ${d} dias` });
+      if (!proximo || fim < proximo.fim) proximo = { campanha: k.nome, campanhaId: k.id, fim, dias: d };
+    }
+    const minCamp = alertaMinimo("Campanha", k.orcamentoDiario, c.minDiario, m);
+    if (minCamp) k.alertas.push(minCamp);
+    for (const s of cs) { const x = alertaMinimo(`Conjunto “${s.name}”`, centavos(s.daily_budget), c.minDiario, m); if (x) k.alertas.push(x); }
+  }
+  const camp = Object.fromEntries(c.campanhas.filter((k) => k.ativaAgora).map((k) => [k.id, k]));
+  c.anunciosProblema = [];
+  for (const a of anuncios) {
+    const k = camp[a.campaign_id];
+    if (!k || (a.adset_id && !conjNoAr.has(a.adset_id))) continue; // só o que deveria estar no ar
+    const x = alertaAnuncio(a);
+    if (!x) continue;
+    k.alertas.push(x);
+    c.anunciosProblema.push({ id: a.id, nome: a.name, campanha: k.nome, status: a.effective_status, motivo: motivoAnuncio(a.ad_review_feedback), desde: a.updated_time || null });
+  }
+  const linha = (iv) => rapido.find((x) => x.date_start === iv.since);
+  const curto = (x) => { const t = metricas(x || {}); return { gasto: t.gasto, resultados: t.resultados, porTipo: t.porTipo }; };
+  c.hoje = curto(linha(hoje)); c.seteDias = curto(linha(sete));
+  c.orcamentoDia = orcamento || null;
+  if (!c.ativas) c.avisos = (c.avisos || []).filter((x) => x.texto !== AVISO_SEM_PAGAMENTO); // conta parada sem cartão não é problema
+  c.proximoFim = proximo;
 }
 
 function montarConta(conta, campanhas, ins, anterior, plat, insAnt, dias) {
@@ -296,6 +454,8 @@ function saude(c) {
   let nota = 100; const motivos = [];
   const t = c.totais, a = c.anterior || {};
   const tira = (p, m) => { nota -= p; motivos.push(m); };
+  const doConta = (c.avisos || []).filter((x) => x.nivel === "alto").length;
+  if (doConta) tira(Math.min(40, doConta * 20), `${doConta} problema(s) na conta`);
   if (t.gasto > 0 && !t.resultados) tira(40, "Investimento sem nenhum resultado no período");
   if (a.custoPorResultado && t.custoPorResultado && t.custoPorResultado > a.custoPorResultado * 1.3) tira(20, `Custo por resultado subiu ${Math.round((t.custoPorResultado / a.custoPorResultado - 1) * 100)}%`);
   if (a.resultados >= 5 && t.resultados < a.resultados * 0.7) tira(15, `Resultados caíram ${Math.round((1 - t.resultados / a.resultados) * 100)}%`);
@@ -326,20 +486,26 @@ function juntarCampanhas(campanhas, ins, conta) {
 const rel = (caminho, params) => caminho + "?" + new URLSearchParams(params).toString();
 async function lote(env, consultas) {
   const v = env.GRAPH_VERSION || "v25.0";
-  const saida = [];
-  for (let i = 0; i < consultas.length; i += 50) {
-    const corpo = new URLSearchParams({ access_token: env.META_TOKEN, include_headers: "false", batch: JSON.stringify(consultas.slice(i, i + 50).map((u) => ({ method: "GET", relative_url: `${v}/${u}` }))) });
+  const partes = [];
+  for (let i = 0; i < consultas.length; i += 50) partes.push(consultas.slice(i, i + 50));
+  const respostas = await Promise.all(partes.map(async (parte) => {
+    const corpo = new URLSearchParams({ access_token: env.META_TOKEN, include_headers: "false", batch: JSON.stringify(parte.map((u) => ({ method: "GET", relative_url: `${v}/${u}` }))) });
     const resp = await fetch("https://graph.facebook.com/", { method: "POST", body: corpo });
     const dados = await resp.json();
     if (dados.error) {
       if (dados.error.code === 190) throw new Error("O token do Meta venceu ou foi revogado — gere um novo e atualize META_TOKEN.");
       throw new Error(`Meta: ${dados.error.message} (código ${dados.error.code})`);
     }
-    for (const r of dados) {
-      let b = {};
-      try { b = JSON.parse((r && r.body) || "{}"); } catch (e) {}
-      saida.push(b.error ? { erro: (b.error.code === 17 || b.error.code === 80004 || b.error.code === 613) ? "O Meta limitou as consultas desta conta por alguns minutos." : `Meta: ${b.error.message}` } : { data: b.data || [] });
-    }
+    return dados;
+  }));
+  const saida = [];
+  for (const r of respostas.flat()) {
+    if (!r) { saida.push({ erro: "O Meta não respondeu a tempo.", codigo: 4 }); continue; } // consulta do lote que estourou o tempo
+    let b = {};
+    try { b = JSON.parse(r.body || "{}"); } catch (e) {}
+    const e = b.error;
+    saida.push(e ? { erro: [4, 17, 613, 80004].includes(e.code) ? "O Meta limitou as consultas desta conta por alguns minutos." : `Meta: ${e.error_user_msg || e.message}`, codigo: e.code, sub: e.error_subcode || null }
+      : { data: b.data || [] });
   }
   return saida;
 }
@@ -349,12 +515,18 @@ async function lote(env, consultas) {
 async function cliente(env, id, periodo) {
   const r = intervalos(periodo);
   const tr = faixa(r.atual);
-  const info = await pegar(env, id, { fields: CAMPOS_CONTA });
-  const conta = { id: info.id, nome: info.name, empresa: info.business_name || null, moeda: info.currency, fuso: info.timezone_name || null, status: STATUS_CONTA[info.account_status] || String(info.account_status) };
+  const info = await pegar(env, id, { fields: CAMPOS_CONTA_SAUDE }).catch(() => pegar(env, id, { fields: CAMPOS_CONTA }));
+  const conta = { id: info.id, nome: info.name, empresa: info.business_name || null, moeda: info.currency, fuso: info.timezone_name || null, status: STATUS_CONTA[info.account_status] || String(info.account_status),
+    codigoStatus: info.account_status, motivo: info.account_status !== 1 && info.disable_reason ? MOTIVO_CONTA[info.disable_reason] || "motivo " + info.disable_reason : null,
+    minDiario: info.min_daily_budget != null ? Number(info.min_daily_budget) / 100 : null,
+    limite: Number(info.spend_cap) > 0 ? { limite: Number(info.spend_cap) / 100, gasto: Number(info.amount_spent || 0) / 100 } : null,
+    semPagamento: "min_daily_budget" in info && info.account_status === 1 && !info.funding_source, gerenciador: linkGerenciador(info.id) };
+  if (conta.limite) conta.limite.pct = Math.round(conta.limite.gasto / conta.limite.limite * 100);
+  conta.avisos = avisosConta(conta, info.disable_reason);
   const [campanhas, conjuntos, anuncios, insCamp, insConj, insAnun, anterior, diario, idadeGenero, posicionamentos, regioes] = await Promise.all([
     todasPaginas(env, `${id}/campaigns`, { fields: CAMPOS_CAMPANHA, effective_status: ATIVOS_E_PAUSADOS }),
     todasPaginas(env, `${id}/adsets`, { fields: CAMPOS_CONJUNTO, effective_status: ATIVOS_E_PAUSADOS }),
-    todasPaginas(env, `${id}/ads`, { fields: CAMPOS_ANUNCIO, effective_status: ATIVOS_E_PAUSADOS }, 5),
+    todasPaginas(env, `${id}/ads`, { fields: CAMPOS_ANUNCIO, effective_status: ANUNCIOS_LISTA }, 5),
     insights(env, id, { level: "campaign", time_range: tr, fields: "campaign_id,campaign_name,objective," + METRICAS }),
     insights(env, id, { level: "adset", time_range: tr, fields: "adset_id," + METRICAS }),
     insights(env, id, { level: "ad", time_range: tr, fields: "ad_id," + METRICAS }, 5),
@@ -376,19 +548,23 @@ async function cliente(env, id, periodo) {
     return {
       id: s.id, nome: s.name, campanha: nomeCamp[s.campaign_id] || null, campanhaId: s.campaign_id, status: s.effective_status, statusConfig: s.status, ativaAgora: NO_AR.has(s.effective_status),
       otimizacao: s.optimization_goal || null, inicio: s.start_time || null, fim: s.end_time || null, orcamentoDiario: centavos(s.daily_budget), orcamentoTotal: centavos(s.lifetime_budget),
-      publico: resumoPublico(t), ...m, alertas: alertas(s, m, null),
+      publico: resumoPublico(t), ...m, alertas: [alertaMinimo("Conjunto", centavos(s.daily_budget), conta.minDiario, conta.moeda), ...alertas(s, m, null)].filter(Boolean),
     };
   }).sort((a, b) => b.gasto - a.gasto);
   const anuns = anuncios.map((a) => {
     const m = metricas(ia[a.id] || {});
     const cr = a.creative || {};
+    const problema = alertaAnuncio(a);
     return {
       id: a.id, nome: a.name, conjunto: nomeConj[a.adset_id] || null, campanha: nomeCamp[a.campaign_id] || null, status: a.effective_status, statusConfig: a.status, ativaAgora: NO_AR.has(a.effective_status),
       titulo: cr.title || null, texto: cr.body ? cr.body.slice(0, 240) : null, miniatura: cr.thumbnail_url || cr.image_url || null,
-      tipo: cr.object_type || null, botao: cr.call_to_action_type || null, ...m, alertas: alertas(a, m, null),
+      tipo: cr.object_type || null, botao: cr.call_to_action_type || null, ...m,
+      motivo: motivoAnuncio(a.ad_review_feedback), alertas: [problema, ...alertas(a, m, null).filter((x) => !(problema && x.texto === "Com problema no Meta"))].filter(Boolean),
     };
   }).sort((a, b) => (b.ativaAgora - a.ativaAgora) || (b.gasto - a.gasto));
   conjs.sort((a, b) => (b.ativaAgora - a.ativaAgora) || (b.gasto - a.gasto));
+  for (const k of camps) { const x = k.ativaAgora && alertaMinimo("Campanha", k.orcamentoDiario, conta.minDiario, conta.moeda); if (x) k.alertas.push(x); }
+  if (!camps.some((k) => k.ativaAgora)) conta.avisos = conta.avisos.filter((x) => x.texto !== AVISO_SEM_PAGAMENTO);
   camps.sort((a, b) => (b.ativaAgora - a.ativaAgora) || (b.gasto - a.gasto));
 
   return {
@@ -707,7 +883,7 @@ const N = (v) => new Intl.NumberFormat("pt-BR").format(Math.round(v || 0));
 const PESO = { alto: 0, medio: 1, baixo: 2 };
 
 async function listarSugestoes(env, ctx, periodo) {
-  const g = await comCache(ctx, "painel4:" + periodo, () => painel(env, periodo));
+  const g = await comCache(ctx, "painel5:" + periodo, () => painel(env, periodo));
   const cfg = await lerConfig(env);
   const todas = g.contas.flatMap((c) => (c.erro ? [] : regras(c, cfg)));
   const kv = env.YAMB_TRAFEGO;
@@ -965,12 +1141,92 @@ async function testeAvisos(env) {
   return r.erro ? { erro: r.erro } : { ok: true, ...r };
 }
 
+// ---------------------------------------------------------------- resumo diário do tráfego (8h, sino do interno + celular)
+const nomeCurto = (n) => String(n || "").replace(/\s*[-–|·].*$/, "").trim() || String(n || "");
+const lista = (nomes, max) => nomes.slice(0, max).join(", ") + (nomes.length > max ? ` e mais ${nomes.length - max}` : "");
+
+// Todos os alertas abertos da visão geral (conta + campanhas), como o painel mostra.
+function alertasAbertos(g) {
+  const a = [];
+  for (const c of g.contas) {
+    for (const x of c.avisos || []) a.push({ ...x, conta: c.nome });
+    for (const k of c.campanhas || []) for (const x of k.alertas || []) a.push({ ...x, conta: c.nome, campanha: k.nome });
+  }
+  for (const c of g.contasInativas || []) for (const x of c.avisos || []) a.push({ ...x, conta: c.nome });
+  return a;
+}
+
+// Estado de cada conta (o que a visão geral mostra), guardado no KV a cada checagem: "trafego:estado".
+function estadoContas(g) {
+  const conta = (c) => {
+    const al = [...(c.avisos || []), ...(c.campanhas || []).flatMap((k) => k.alertas || [])];
+    return { id: c.id, nome: c.nome, status: c.status, motivo: c.motivo || null, semAcesso: !!c.semAcesso, erro: c.erro || null, ativas: c.ativas || 0,
+      hoje: c.hoje ? c.hoje.gasto : null, seteDias: c.seteDias ? c.seteDias.gasto : null, orcamentoDia: c.orcamentoDia || null, minDiario: c.minDiario ?? null,
+      limite: c.limite || null, proximoFim: c.proximoFim || null, anunciosProblema: (c.anunciosProblema || []).length, falhas: c.falhas || null,
+      alertas: { alto: al.filter((x) => x.nivel === "alto").length, medio: al.filter((x) => x.nivel === "medio").length, baixo: al.filter((x) => x.nivel === "baixo").length },
+      textos: al.filter((x) => x.nivel !== "baixo").map((x) => x.texto).slice(0, 8) };
+  };
+  return { em: new Date().toISOString(), contas: g.contas.map(conta), inativas: (g.contasInativas || []).map(conta) };
+}
+
+async function montarResumo(env, ctx) {
+  const [ontem, semana] = await Promise.all([
+    comCache(ctx, "painel5:yesterday", () => painel(env, "yesterday")),
+    comCache(ctx, "painel5:last_7d", () => painel(env, "last_7d")),
+  ]);
+  const m = (ontem.contas[0] && ontem.contas[0].moeda) || "BRL";
+  const gasto = ontem.totais.gasto, comGasto = ontem.contas.filter((c) => c.totais && c.totais.gasto > 0).length;
+  const tipos = Object.entries(ontem.totais.porTipo || {}).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n, v]) => `${N(v)} ${n.toLowerCase()}`);
+  const al = alertasAbertos(semana);
+  const urgentes = [...new Set(al.filter((x) => x.nivel === "alto").map((x) => nomeCurto(x.conta)))];
+  const nUrg = al.filter((x) => x.nivel === "alto").length, nAt = al.filter((x) => x.nivel === "medio").length;
+  const terminando = semana.contas.flatMap((c) => (c.campanhas || []).filter((k) => k.ativaAgora && k.fimEfetivo && diasAte(k.fimEfetivo) <= 3)
+    .map((k) => ({ campanha: k.nome, conta: nomeCurto(c.nome), dias: diasAte(k.fimEfetivo) }))).sort((a, b) => a.dias - b.dias);
+  const semAcesso = semana.contas.filter((c) => c.semAcesso).map((c) => nomeCurto(c.nome));
+  const quando = (d) => (d <= 0 ? "hoje" : d === 1 ? "amanhã" : `em ${d} dias`);
+  const dia = ontem.intervalo.atual.since.split("-").reverse().slice(0, 2).join("/");
+
+  const partes = [`Ontem (${dia}): ${dinheiro(gasto, m)} investidos em ${comGasto} ${comGasto === 1 ? "conta" : "contas"}` + (tipos.length ? ` · ${tipos.join(", ")}` : " · nenhum resultado")];
+  partes.push(nUrg || nAt ? `Alertas abertos: ${nUrg ? `${nUrg} urgente${nUrg > 1 ? "s" : ""} (${lista(urgentes, 4)})` : "nenhum urgente"}${nAt ? `, ${nAt} de atenção` : ""}` : "Nenhum alerta aberto");
+  if (terminando.length) partes.push(`Terminam em até 3 dias: ${lista(terminando.map((t) => `${t.campanha} (${t.conta}, ${quando(t.dias)})`), 3)}`);
+  if (semAcesso.length) partes.push(`Sem acesso pela API: ${lista(semAcesso, 3)} (abrir no Gerenciador)`);
+  const sino = "Resumo do tráfego · " + partes.join(". ") + ".";
+  const push = {
+    title: `YA · Tráfego de ontem: ${dinheiro(gasto, m)}`,
+    body: [tipos.length ? tipos.join(", ") : "Nenhum resultado", nUrg ? `${nUrg} alerta${nUrg > 1 ? "s" : ""} urgente${nUrg > 1 ? "s" : ""} (${lista(urgentes, 2)})` : nAt ? `${nAt} alerta${nAt > 1 ? "s" : ""} de atenção` : "sem alertas",
+      terminando.length ? `${terminando.length} campanha${terminando.length > 1 ? "s terminam" : " termina"} em até 3 dias` : ""].filter(Boolean).join(" · ") + ".",
+    url: "/interno/trafego/#aba=geral", tag: "yamb-trafego-resumo",
+  };
+  return { em: new Date().toISOString(), dia: ontem.intervalo.atual.since, sino, push, numeros: { gasto, comGasto, urgentes: nUrg, atencao: nAt, terminando, semAcesso } };
+}
+
+// Às 8h (Brasília), uma vez por dia: resumo no sino do interno e no celular de quem ativou os avisos do tráfego.
+async function resumoManha(env, ctx, cfg) {
+  const br = new Date(Date.now() - 3 * 3600e3);
+  if (br.getUTCHours() !== 8 || br.getUTCMinutes() >= 15) return;
+  const chave = "trafresumo:" + br.toISOString().slice(0, 10);
+  if (await env.YAMB_TRAFEGO.get(chave)) return;
+  await env.YAMB_TRAFEGO.put(chave, "1", { expirationTtl: 2 * 86400 }); // um resumo por dia, mesmo que a checagem rode de novo
+  const r = await montarResumo(env, ctx);
+  const envio = { sino: false, push: null };
+  try { envio.sino = await avisar(env, [r.sino], "YA · Tráfego"); } catch (e) { envio.sinoErro = e.message; }
+  if (cfg.notificacoes.ativo) envio.push = await enviarPush(env, r.push, "push:", "yamb-trafego-resumo").catch((e) => ({ erro: e.message }));
+  await env.YAMB_TRAFEGO.put("trafego:resumo", JSON.stringify({ ...r, envio }));
+}
+
 async function checagemAgendada(env, ctx) {
   ctx.waitUntil(avisoPostagensManha(env).catch((e) => console.log("avisos falhou:", e.message)));
   const cfg = await lerConfig(env);
   const n = cfg.notificacoes;
   const agora = new Date(Date.now() - 3 * 3600e3); // Brasília
   const hora = agora.getUTCHours(), minuto = agora.getUTCMinutes();
+  await resumoManha(env, ctx, cfg).catch((e) => console.log("resumo falhou:", e.message));
+  if (hora >= 6 && hora <= 23) {
+    // estado de cada conta no KV (para conferir sem abrir o painel); de hora em hora, também a prévia do resumo
+    const g = await comCache(ctx, "painel5:last_7d", () => painel(env, "last_7d")).catch(() => null);
+    if (g) await env.YAMB_TRAFEGO.put("trafego:estado", JSON.stringify(estadoContas(g)));
+    if (minuto < 15) await montarResumo(env, ctx).then((r) => env.YAMB_TRAFEGO.put("trafego:resumo-previa", JSON.stringify(r))).catch((e) => console.log("prévia do resumo falhou:", e.message));
+  }
   if (!n.ativo) return;
   // Roda a cada 15 min. Nas horas marcadas (primeira checagem da hora): tudo a partir do nível escolhido.
   // Fora delas, entre 7h e 22h: só os urgentes, na hora.
@@ -1298,14 +1554,15 @@ async function removerAcesso(env, quem, corpo) {
 
 // O cliente vê os números das contas dele, sem a análise interna da YA (alertas, nota de saúde).
 function semAnalise(d) {
-  const tira = (l) => (l || []).map((x) => ({ ...x, alertas: [] }));
-  return { ...d, podeEditar: false, campanhas: tira(d.campanhas), conjuntos: tira(d.conjuntos), anuncios: tira(d.anuncios), saude: null };
+  const tira = (l) => (l || []).map((x) => ({ ...x, alertas: [], motivo: null }));
+  return { ...d, podeEditar: false, campanhas: tira(d.campanhas), conjuntos: tira(d.conjuntos), anuncios: tira(d.anuncios), saude: null,
+    avisos: [], anunciosProblema: [], falhas: undefined, ...(d.conta ? { conta: { ...d.conta, avisos: [] } } : {}) };
 }
 function painelDoCliente(g, ids) {
   const porConta = g.contas.filter((c) => ids.includes(c.id)).map((c) => ({ ...semAnalise(c), saude: null }));
   const campanhas = porConta.flatMap((c) => c.campanhas);
   return {
-    ...g, contas: porConta, contasInativas: (g.contasInativas || []).filter((c) => ids.includes(c.id)),
+    ...g, contas: porConta, contasInativas: (g.contasInativas || []).filter((c) => ids.includes(c.id)).map((c) => ({ ...c, avisos: [] })),
     totais: somar(campanhas), anterior: somarMetricas(porConta.map((c) => c.anterior).filter(Boolean)),
     categorias: agrupar(campanhas, (k) => k.categoria), plataformas: juntarPlataformas(porConta.flatMap((c) => c.plataformas)),
   };
@@ -1316,14 +1573,23 @@ function painelDoCliente(g, ids) {
 // Dados do Meta guardados por até 5 minutos: o Meta atualiza o desempenho com ~15 min de atraso,
 // e consultar mais vezes só gasta o limite de chamadas do app.
 const CACHE_SEGUNDOS = 300;
+// Pedidos iguais ao mesmo tempo (ex.: checagem e resumo no mesmo cron) esperam pela mesma consulta ao Meta.
+const EM_ANDAMENTO = new Map();
 async function comCache(ctx, chave, fn) {
-  const cache = caches.default;
-  const req = new Request(`https://cache.yamb-trafego/${encodeURIComponent(chave)}`);
-  const hit = await cache.match(req);
-  if (hit) return hit.json();
-  const dados = await fn();
-  ctx.waitUntil(cache.put(req, new Response(JSON.stringify(dados), { headers: { "Cache-Control": "max-age=" + CACHE_SEGUNDOS } })));
-  return dados;
+  const memo = EM_ANDAMENTO.get(chave);
+  if (memo && Date.now() - memo.t < 60e3) return memo.p;
+  const p = (async () => {
+    const cache = caches.default;
+    const req = new Request(`https://cache.yamb-trafego/${encodeURIComponent(chave)}`);
+    const hit = await cache.match(req);
+    if (hit) return hit.json();
+    const dados = await fn();
+    ctx.waitUntil(cache.put(req, new Response(JSON.stringify(dados), { headers: { "Cache-Control": "max-age=" + CACHE_SEGUNDOS } })));
+    return dados;
+  })();
+  EM_ANDAMENTO.set(chave, { t: Date.now(), p });
+  p.catch(() => EM_ANDAMENTO.delete(chave));
+  return p;
 }
 
 async function senhaOk(enviada, certa) {

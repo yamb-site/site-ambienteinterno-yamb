@@ -752,7 +752,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   function data(iso) { return fmtDia.format(new Date(iso + 'T00:00:00Z')); }
 
   var OBJETIVOS = { OUTCOME_LEADS: 'Leads', OUTCOME_ENGAGEMENT: 'Engajamento', OUTCOME_TRAFFIC: 'Tráfego', OUTCOME_AWARENESS: 'Reconhecimento', OUTCOME_SALES: 'Vendas', OUTCOME_APP_PROMOTION: 'App', MESSAGES: 'Mensagens', LINK_CLICKS: 'Cliques', CONVERSIONS: 'Conversões', REACH: 'Alcance', BRAND_AWARENESS: 'Reconhecimento', LEAD_GENERATION: 'Leads', POST_ENGAGEMENT: 'Engajamento', VIDEO_VIEWS: 'Vídeo', PAGE_LIKES: 'Curtidas' };
-  var STATUS = { ACTIVE: 'Ativa', IN_PROCESS: 'Em processamento', WITH_ISSUES: 'Com problema', INATIVA: 'Sem veiculação agora', PAUSED: 'Pausada', ADSET_PAUSED: 'Conjunto pausado', CAMPAIGN_PAUSED: 'Campanha pausada' };
+  var STATUS = { ACTIVE: 'Ativa', IN_PROCESS: 'Em processamento', WITH_ISSUES: 'Com problema', INATIVA: 'Sem veiculação agora', PAUSED: 'Pausada', ADSET_PAUSED: 'Conjunto pausado', CAMPAIGN_PAUSED: 'Campanha pausada', DISAPPROVED: 'Reprovado', PENDING_REVIEW: 'Em análise', PENDING_BILLING_INFO: 'Aguardando pagamento', PREAPPROVED: 'Pré-aprovado' };
   var OTIMIZACAO = { CONVERSATIONS: 'Conversas', LEAD_GENERATION: 'Leads', LINK_CLICKS: 'Cliques no link', LANDING_PAGE_VIEWS: 'Visualizações da página', REACH: 'Alcance', IMPRESSIONS: 'Impressões', POST_ENGAGEMENT: 'Engajamento', THRUPLAY: 'ThruPlay', OFFSITE_CONVERSIONS: 'Conversões', PROFILE_VISIT: 'Visitas ao perfil', QUALITY_LEAD: 'Leads de qualidade', VALUE: 'Valor', PAGE_LIKES: 'Curtidas' };
   var NIVEL = { alto: 'Urgente', medio: 'Atenção', baixo: 'Aviso' };
 
@@ -947,10 +947,11 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   function todosAlertas(g) {
     var a = [];
     g.contas.forEach(function (c) {
-      if (c.erro) a.push({ nivel: 'alto', texto: c.erro, conta: c, item: null });
+      if (c.erro && !(c.avisos || []).length) a.push({ nivel: 'alto', texto: c.erro, conta: c, item: null });
+      (c.avisos || []).forEach(function (x) { a.push({ nivel: x.nivel, texto: x.texto, conta: c, item: null }); });
       c.campanhas.forEach(function (k) { k.alertas.forEach(function (x) { a.push({ nivel: x.nivel, texto: x.texto, conta: c, item: k.nome }); }); });
     });
-    (g.contasInativas || []).forEach(function (c) { if (c.status !== 'Desativada' && c.status !== 'Fechada') a.push({ nivel: 'alto', texto: 'Conta com status “' + c.status + '”', conta: c, item: null }); });
+    (g.contasInativas || []).forEach(function (c) { (c.avisos || []).forEach(function (x) { a.push({ nivel: x.nivel, texto: x.texto, conta: c, item: null }); }); });
     var peso = { alto: 0, medio: 1, baixo: 2 };
     return a.sort(function (x, y) { return peso[x.nivel] - peso[y.nivel]; });
   }
@@ -976,9 +977,9 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
       '<label class="rotulo" for="ordemcli">Ordenar por</label><select class="seletor" id="ordemcli" name="ordemcli">' + [['gasto', 'Investimento'], ['saude', 'Pior saúde primeiro'], ['resultados', 'Resultados'], ['custo', 'Menor custo por resultado'], ['nome', 'Nome']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === ordem ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>';
     if (!lista.length) h += '<p class="vazio">Nenhum cliente encontrado para “' + esc(estado.busca) + '”.</p>';
     h += '<div class="clientes">' + lista.map(function (c) {
-      var t = c.totais, m = c.moeda, na = c.campanhas.reduce(function (s, k) { return s + k.alertas.length; }, 0) + (c.erro ? 1 : 0);
+      var t = c.totais, m = c.moeda, na = nAlertas(c).n;
       var fatia = g.totais.gasto ? t.gasto / g.totais.gasto * 100 : 0;
-      return '<a class="cli vidro" href="' + link({ aba: 'cliente', cliente: c.id, sub: 'resumo' }) + '">' +
+      return '<a class="cli vidro" href="' + (c.semAcesso ? esc(c.gerenciador) + '" target="_blank" rel="noopener' : link({ aba: 'cliente', cliente: c.id, sub: 'resumo' })) + '">' +
         (na ? '<span class="tag medio alertas-n">' + na + ' alerta' + (na > 1 ? 's' : '') + '</span>' : '') +
         '<div class="cab"><span class="mono" aria-hidden="true">' + esc(iniciais(c.nome)) + '</span><div><h3>' + esc(c.nome) + '</h3>' + (c.empresa ? '<span class="emp">' + esc(c.empresa) + '</span>' : '') + '</div></div>' +
         '<dl><div><dt>Investido</dt><dd>' + R(t.gasto, m) + '</dd></div><div><dt>Resultados</dt><dd>' + N(t.resultados) + '</dd></div>' +
@@ -1028,8 +1029,16 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     return ((p[0] || '?')[0] + (p[1] ? p[1][0] : (p[0] || '')[1] || '')).toUpperCase();
   }
 
+  // contas sem dados no painel (sem acesso, desativadas, fechadas) abrem direto no Gerenciador de Anúncios
+  function linkConta(c) { return c.semAcesso || !c.campanhas ? '<a href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">' + esc(c.nome) + '</a>' : '<a href="' + link({ aba: 'cliente', cliente: c.id, sub: 'campanhas' }) + '">' + esc(c.nome) + '</a>'; }
+  function nAlertas(c) {
+    var l = (c.avisos || []).concat((c.campanhas || []).reduce(function (s, k) { return s.concat(k.alertas || []); }, []));
+    if (c.erro && !(c.avisos || []).length) l.push({ nivel: 'alto' });
+    var pior = l.some(function (x) { return x.nivel === 'alto'; }) ? 'alto' : l.some(function (x) { return x.nivel === 'medio'; }) ? 'medio' : 'baixo';
+    return { n: l.length, nivel: pior };
+  }
   function linhaAlerta(a) {
-    return '<div class="alerta"><span class="ponto ' + a.nivel + '" title="' + NIVEL[a.nivel] + '"></span><div><span class="tag ' + a.nivel + '" style="margin:0 8px 0 0">' + NIVEL[a.nivel] + '</span><a href="' + link({ aba: 'cliente', cliente: a.conta.id, sub: 'campanhas' }) + '">' + esc(a.conta.nome) + '</a>' +
+    return '<div class="alerta"><span class="ponto ' + a.nivel + '" title="' + NIVEL[a.nivel] + '"></span><div><span class="tag ' + a.nivel + '" style="margin:0 8px 0 0">' + NIVEL[a.nivel] + '</span>' + linkConta(a.conta) +
       (a.item ? ' · ' + esc(a.item) : '') + '<br><span class="meta">' + esc(a.texto) + '</span></div></div>';
   }
   function telaAlertas(g) {
@@ -1287,13 +1296,30 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
       '<section class="cartao vidro"><h2>Por objetivo<small>investimento</small></h2>' + (g.categorias.length ? barrasGasto(g.categorias, function (x) { return x.nome + ' (' + x.campanhas + ')'; }, m) : '<p class="vazio">Sem campanhas.</p>') + '<h2 style="margin-top:18px">Por plataforma<small>investimento</small></h2>' + barrasGasto(g.plataformas, function (x) { return x.nome; }, m) + '</section></div>';
     // clientes
     var mx = Math.max.apply(null, ranking.map(function (c) { return c.totais.gasto || 0; }).concat([1]));
-    h += '<section class="cartao vidro"><h2>' + (ehCliente() ? 'Contas' : 'Clientes') + '<small>' + g.contas.length + '</small></h2><p class="dica-clique">Clique em um cliente para abrir o painel dele.</p><div class="tabela dash-tab"><table><caption class="sr">Clientes no período</caption><thead><tr><th scope="col">Cliente</th><th scope="col">Saúde</th><th scope="col">Campanhas no ar</th><th scope="col">Investimento</th><th scope="col">Conversas iniciadas</th><th scope="col">Custo por conversa</th><th scope="col">Alertas</th></tr></thead><tbody>';
+    var mx7 = Math.max.apply(null, ranking.map(function (c) { return (c.seteDias && c.seteDias.gasto) || 0; }).concat([1]));
+    var nomePer = { today: 'hoje', yesterday: 'ontem', last_7d: '7 dias', last_30d: '30 dias', this_month: 'este mês', last_month: 'mês passado' }[estado.periodo] || 'período';
+    var comInvest = ['today', 'last_7d'].indexOf(estado.periodo) < 0;
+    h += '<section class="cartao vidro"><h2>' + (ehCliente() ? 'Contas' : 'Clientes') + '<small>' + g.contas.length + '</small></h2><p class="dica-clique">Clique em um cliente para abrir o painel dele. Hoje e 7 dias valem sempre, qualquer que seja o período escolhido.</p><div class="tabela dash-tab"><table><caption class="sr">Clientes: campanhas no ar, gasto, orçamento, resultados e alertas</caption><thead><tr><th scope="col">Cliente</th>' + (ehCliente() ? '' : '<th scope="col">Saúde</th>') + '<th scope="col">Campanhas no ar</th><th scope="col">Gasto hoje</th><th scope="col">Gasto 7 dias</th><th scope="col" title="Soma do orçamento diário das campanhas no ar (ou dos conjuntos, quando o orçamento fica neles)">Orçamento por dia</th>' + (comInvest ? '<th scope="col">Investimento (' + nomePer + ')</th>' : '') + '<th scope="col">Resultados (' + nomePer + ')</th><th scope="col">Próxima a terminar</th>' + (ehCliente() ? '' : '<th scope="col">Alertas</th>') + '</tr></thead><tbody>';
     ranking.forEach(function (c) {
-      var cv = tiposDe(c.campanhas).filter(function (x) { return x.nome === 'Conversas iniciadas'; })[0];
-      var na = c.campanhas.reduce(function (s, k) { return s + k.alertas.length; }, 0) + (c.erro ? 1 : 0);
-      h += '<tr class="lc" data-go="' + esc(link({ aba: 'cliente', cliente: c.id, sub: '', camp: '' })) + '"><td><a class="camp-ab" href="' + link({ aba: 'cliente', cliente: c.id, sub: '', camp: '' }) + '">' + esc(c.nome) + '</a><span class="sub-l">' + esc(c.empresa || '') + '</span></td><td>' + chipSaude(c.saude) + '</td><td>' + N(c.ativas || 0) + '</td><td>' + celBarra(c.totais.gasto, mx) + R(c.totais.gasto, c.moeda) + '</td><td>' + (cv ? N(cv.resultados) : '—') + '</td><td>' + (cv ? R(cv.custoPorResultado, c.moeda) : '—') + '</td><td>' + (na ? '<span class="tag alto">' + na + '</span>' : '—') + '</td></tr>';
+      var al = nAlertas(c), m2 = c.moeda;
+      var selo = '<td>' + (al.n ? '<span class="tag ' + al.nivel + '" title="' + esc(NIVEL[al.nivel]) + '">' + al.n + '</span>' : '—') + '</td>';
+      if (c.semAcesso) {
+        h += '<tr><td><a class="camp-ab" href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">' + esc(c.nome) + '</a><span class="sub-l">' + esc(c.empresa || '') + '</span></td>' + (ehCliente() ? '' : '<td><span class="tag alto">Sem acesso</span></td>') +
+          '<td colspan="' + (comInvest ? 6 : 5) + '"><span class="meta">Sem acesso pela API — <a href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">abrir no Gerenciador</a>.</span><span class="sub-l" title="' + esc(c.erro || '') + '">' + esc(String(c.erro || '').replace(/^Meta: /, '').slice(0, 120)) + '</span></td>' + (ehCliente() ? '' : selo) + '</tr>';
+        return;
+      }
+      var pri = principal(tiposDe(c.campanhas)), pf = c.proximoFim;
+      var dias = pf ? (pf.dias <= 0 ? 'hoje' : pf.dias === 1 ? 'amanhã' : 'em ' + pf.dias + ' dias') : '';
+      h += '<tr class="lc" data-go="' + esc(link({ aba: 'cliente', cliente: c.id, sub: '', camp: '' })) + '"><td><a class="camp-ab" href="' + link({ aba: 'cliente', cliente: c.id, sub: '', camp: '' }) + '">' + esc(c.nome) + '</a><span class="sub-l">' + esc(c.empresa || '') + '</span></td>' + (ehCliente() ? '' : '<td>' + chipSaude(c.saude) + '</td>') +
+        '<td>' + N(c.ativas || 0) + '</td><td>' + (c.hoje ? R(c.hoje.gasto, m2) : '—') + '</td><td>' + (c.seteDias ? celBarra(c.seteDias.gasto, mx7) + R(c.seteDias.gasto, m2) : '—') + '</td><td>' + (c.orcamentoDia ? R(c.orcamentoDia, m2) : '—') + '</td>' +
+        (comInvest ? '<td>' + celBarra(c.totais.gasto, mx) + R(c.totais.gasto, m2) + '</td>' : '') +
+        '<td>' + (pri && pri.nome !== SEM_RES && pri.resultados ? N(pri.resultados) + ' <span class="meta">' + esc(pri.nome.toLowerCase()) + '</span><span class="sub-l">' + R(pri.custoPorResultado, m2) + ' por ' + esc(SING[pri.nome] || 'resultado') + '</span>' : '—') + '</td>' +
+        '<td>' + (pf ? '<span class="tag' + (pf.dias <= 3 ? ' medio' : '') + '">Termina ' + dias + '</span><span class="sub-l">' + esc(pf.campanha) + '</span>' : '<span class="meta">Sem data</span>') + '</td>' + (ehCliente() ? '' : selo) + '</tr>';
     });
     h += '</tbody></table></div></section>';
+    var fora = g.contasInativas || [];
+    if (fora.length) h += '<section class="cartao vidro"><h2>Contas fora do ar<small>' + fora.length + '</small></h2><p class="dica-clique">Contas de anúncio que não estão ativas no Meta. Para resolver, abra no Gerenciador de Anúncios.</p><div class="tabela dash-tab"><table><caption class="sr">Contas não ativas</caption><thead><tr><th scope="col">Conta</th><th scope="col">Situação</th><th scope="col">Motivo</th><th scope="col"></th></tr></thead><tbody>' +
+      fora.map(function (c) { var al = nAlertas(c); return '<tr><td>' + esc(c.nome) + '<span class="sub-l">' + esc(c.empresa || '') + '</span></td><td><span class="tag' + (al.n ? ' ' + al.nivel : '') + '">' + esc(c.status) + '</span></td><td>' + esc(c.motivo || '—') + '</td><td><a href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">Abrir no Gerenciador</a></td></tr>'; }).join('') + '</tbody></table></div></section>';
     if (!ehCliente()) h += '<section class="cartao vidro"><h2>Alertas<small>' + alertas.length + '</small></h2>' + (alertas.length ? alertas.slice(0, 6).map(linhaAlerta).join('') + '<a class="mais" href="' + link({ aba: 'alertas' }) + '">Ver todos os alertas</a>' : '<p class="vazio">Nada pedindo atenção agora.</p>') + '</section>';
     h += '</div></div>';
     $('conteudo').innerHTML = h;
@@ -1326,6 +1352,8 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
       '<div class="dash-acoes"><div class="periodos" role="group" aria-label="Período">' +
       [['today', 'Hoje'], ['yesterday', 'Ontem'], ['last_7d', '7 dias'], ['last_30d', '30 dias'], ['this_month', 'Este mês'], ['last_month', 'Mês passado']].map(function (p) { return '<button type="button" data-pd="' + p[0] + '" aria-pressed="' + (p[0] === estado.periodo) + '">' + p[1] + '</button>'; }).join('') +
       '</div><button type="button" class="dash-btn" data-exportar="1" title="Baixar as campanhas deste período em planilha">' + IC.baixar + '<span>Exportar</span></button></div></header>';
+    var av = (c.avisos || []);
+    if (av.length) h += '<section class="cartao vidro"><h2>Conta<small>' + av.length + '</small></h2>' + av.map(function (x) { return '<div class="alerta"><span class="ponto ' + x.nivel + '" title="' + NIVEL[x.nivel] + '"></span><div><span class="tag ' + x.nivel + '" style="margin:0 8px 0 0">' + NIVEL[x.nivel] + '</span>' + esc(x.texto) + (c.gerenciador ? ' · <a href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">abrir no Gerenciador</a>' : '') + '</div></div>'; }).join('') + '</section>';
     if (sub === 'resumo') {
       var tipos = tiposDe(d.campanhas), pri = principal(tipos);
       h += '<div class="dks">' +
