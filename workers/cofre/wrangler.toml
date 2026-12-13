@@ -1,0 +1,22 @@
+name = "yamb-cofre"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+
+# Página do cofre (HTML/JS/CSS). As rotas /api/* caem no Worker.
+[assets]
+directory = "./public"
+
+[vars]
+# E-mails que sempre são administradores (veem tudo e cuidam da equipe).
+ADMINS = "diretoria@yamb.com.br"
+# Cloudflare Access: preencher depois de criar o aplicativo no Zero Trust.
+ACCESS_TEAM = ""
+ACCESS_AUD = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "yamb-cofre"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# Teste local: npx wrangler dev --local --var DEV:1  (entra como ?como=email)
