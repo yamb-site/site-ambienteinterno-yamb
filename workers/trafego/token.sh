@@ -35,4 +35,7 @@ if falta:
 print("Token conferido.")
 EOF
 if [ $? -ne 0 ]; then echo "Nada foi guardado."; exit 1; fi
+# Conta e chave da Cloudflare da YAMB (sem isso o wrangler usa outro login e dá "Authentication error").
+export CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID_YAMB:-c5df7978f2050db99ed01c1c92d04ba6}"
+[ -z "$CLOUDFLARE_API_TOKEN" ] && [ -r "$HOME/.cf-yamb-token" ] && export CLOUDFLARE_API_TOKEN="$(cat "$HOME/.cf-yamb-token")"
 printf %s "$T" | npx -y wrangler@4 secret put META_TOKEN && printf %s "$T" | npx -y wrangler@4 secret put META_TOKEN_GERENCIAR && echo "Pronto: token novo guardado nos dois segredos."
