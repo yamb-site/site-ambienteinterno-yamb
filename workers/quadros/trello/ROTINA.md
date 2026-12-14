@@ -27,3 +27,10 @@ Quando o Trello for desligado: rodar a cópia uma última vez e desligar a taref
 - Nunca escrever no Trello. Nunca mostrar senhas, tokens ou o conteúdo de cards com senha.
 - Só entra card de dezembro/2026 em diante (`"desde"` no mapa). Repetir não duplica.
 - Um card mudado nos Quadros só é sobrescrito se mudar de novo no Trello depois. Não use `--forcar` na rotina.
+
+## Tempo real (desde 14/12/2026)
+A cópia diária foi pausada: agora cada mudança no Trello chega aos Quadros em segundos, por avisos (webhooks) do Trello para `POST /api/trello-webhook`.
+- Chave, secret e token do Trello (app "YAMB", token só de leitura) ficam em `~/.yamb-trello-key|secret|token` (chmod 600) e como segredos do Worker TRELLO_KEY, TRELLO_SECRET, TRELLO_TOKEN.
+- Ver se os avisos estão ativos: `node trello/avisos.mjs listar`. Religar os que faltarem: `node trello/avisos.mjs ligar`. Desligar todos (quando o Trello for desligado): `node trello/avisos.mjs desligar`.
+- Quadro novo no Trello: põe no `mapa.json`, roda a cópia em lote dele uma vez e depois `avisos.mjs ligar`.
+- Log ao vivo: `npx wrangler@4 tail yamb-quadros` (linhas "trello ...").
