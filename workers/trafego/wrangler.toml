@@ -18,6 +18,15 @@ VAPID_PUBLIC = "BESqHueztiN9enwSMvFC3JPn31XhKbxUNwWnKc4LHVUfHk10aJSeKAr7eZCpelS_
 binding = "YAMB_TRAFEGO"
 id = "14ec801dab234cbdacf3df9434f18ae3"
 
+# Perfil da Empresa no Google (GBP), só leitura: números sincronizados pelo cron (3h–6h) neste banco.
+# Fica dormente enquanto faltarem os segredos GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_REFRESH_TOKEN
+# (gravados pelo ./google.sh, nunca aqui). Migrações: npx wrangler d1 migrations apply yamb-trafego --remote
+[[d1_databases]]
+binding = "TRAFEGO_DB"
+database_name = "yamb-trafego"
+database_id = "ab377aff-38be-45b2-904a-c77391cae0d6"
+migrations_dir = "migrations"
+
 # Segredo extra para aplicar sugestões: npx wrangler secret put META_TOKEN_GERENCIAR (token com ads_management)
 
 # Checagem automática das sugestões: a cada 15 minutos (urgentes avisam na hora, 7h–22h; o resto nas horas dos Avisos)

@@ -618,6 +618,15 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
 #previa-toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);z-index:80;padding:12px 18px;border-radius:999px;background:rgba(18,18,18,.96);border:1px solid rgba(243,172,47,.45);color:#F7E4CE;font-size:13px;opacity:0;pointer-events:none;transition:all .25s}
 #previa-toast.on{opacity:1;transform:translate(-50%,0)}
 .yr-selo{display:none}
+/* Perfil no Google */
+.gbp-estrelas{color:var(--gold);letter-spacing:1px}.gbp-apagada{color:rgba(247,228,206,.18)}
+.gbp-aval{padding:12px 0;border-bottom:1px solid rgba(247,228,206,.06)}.gbp-aval:last-child{border-bottom:0}.gbp-aval p{margin:6px 0 0;font-size:13.5px;line-height:1.5}
+.gbp-resp{margin:8px 0 0 12px!important;padding-left:10px;border-left:2px solid var(--edge-gold);color:var(--soft)}
+.gbp-lig{border-top:1px solid rgba(247,228,206,.06);padding:10px 0}.gbp-lig summary{cursor:pointer;min-height:32px}.gbp-lig form{margin-top:10px}.gbp-lig .busca{width:100%}
+.cli dd .sub-l,.gbp-info .sub-l{display:block;font-size:12px;margin-top:2px}
+.gbp-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:14px;margin-bottom:14px}.gbp-2>.cartao{margin:0;min-width:0}
+.gbp-info dd,.gbp-desc{overflow-wrap:anywhere}
+.gbp-info{display:grid;gap:8px}.gbp-info div{display:grid;grid-template-columns:150px 1fr;gap:10px}.gbp-info dt{color:var(--muted);font-size:13px}.gbp-item{padding:4px 0;font-size:13.5px}
 </style>
 </head>
 <body>
@@ -879,6 +888,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     var e = Object.assign({}, estado, mudar), partes = [];
     if (mudar.aba && mudar.aba !== 'cliente') { delete e.cliente; delete e.sub; }
     if (mudar.aba && !mudar.ig) delete e.ig;
+    if (mudar.aba && !mudar.gl) delete e.gl;
     if (mudar.aba || mudar.cliente || mudar.sub) { delete e.ordem; }
     Object.keys(e).forEach(function (k) { if (e[k] != null && e[k] !== '' && !(k === 'periodo' && e[k] === 'last_7d') && !(k === 'aba' && e[k] === 'clientes')) partes.push(encodeURIComponent(k) + '=' + encodeURIComponent(e[k])); });
     return '#' + partes.join('&');
@@ -918,6 +928,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
       if (estado.aba === 'cliente' && estado.cliente) return carregarCliente(estado.cliente).then(telaCliente);
       if (estado.aba === 'acessos') return pedir('/acessos').then(telaAcessos);
       if (estado.aba === 'relatorios') return telaRelatorios();
+      if (estado.aba === 'google') return telaGoogle();
       if (estado.aba === 'ajustes') return pedir('/config').then(telaAjustes);
       if (estado.aba === 'sugestoes') return carregarSugestoes().then(function (d) { desenharAbas(g); telaSugestoes(d, g); });
       ({ geral: telaGeral, clientes: telaClientes, campanhas: telaCampanhas, alertas: telaAlertas }[estado.aba] || telaGeral)(g);
@@ -938,6 +949,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
       campanhas: ['Campanhas', '<em>' + ativas + ' campanhas</em> no ar agora.'],
       alertas: ['Alertas', na ? 'O que pede <em>atenção</em> hoje.' : 'Nada pedindo <em>atenção</em>.'],
       relatorios: ['Relatórios', 'Como está o <em>Instagram</em> de cada cliente.'],
+      google: ['Google', 'O <em>Perfil no Google</em> de cada cliente.'],
       sugestoes: ['Sugestões da YA', 'A YA sugere, <em>você decide</em>.'],
       ajustes: ['Avisos', 'A YA avisa <em>no seu celular</em>.'],
       cliente: ['Cliente', c ? esc(c.nome).replace(/^(.*?)( - .*)?$/, '<em>$1</em>$2') : 'Cliente'],
@@ -962,7 +974,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     var ns = sugs && sugs.periodo === estado.periodo ? sugs.sugestoes.length : 0;
     var nCamp = 'Campanhas <span class="meta">(' + g.contas.reduce(function (s, c) { return s + (c.ativas || 0); }, 0) + ' ativas)</span>';
     var abas = ehCliente() ? [['clientes', (g.contas.length === 1 ? 'Conta' : 'Contas <span class="meta">(' + g.contas.length + ')</span>')], ['campanhas', nCamp], ['relatorios', 'Relatórios']]
-      : [['sugestoes', 'Sugestões' + (ns ? '<span class="cont">' + ns + '</span>' : '')], ['clientes', 'Clientes <span class="meta">(' + g.contas.length + ')</span>'], ['campanhas', nCamp], ['relatorios', 'Relatórios'], ['alertas', 'Alertas' + (n ? '<span class="cont">' + n + '</span>' : '')], ['ajustes', 'Avisos']];
+      : [['sugestoes', 'Sugestões' + (ns ? '<span class="cont">' + ns + '</span>' : '')], ['clientes', 'Clientes <span class="meta">(' + g.contas.length + ')</span>'], ['campanhas', nCamp], ['relatorios', 'Relatórios'], ['google', 'Google'], ['alertas', 'Alertas' + (n ? '<span class="cont">' + n + '</span>' : '')], ['ajustes', 'Avisos']];
     if (ehAdmin()) abas.push(['acessos', 'Acessos']);
     var atual = estado.aba === 'cliente' ? 'clientes' : estado.aba;
     $('abas').innerHTML = abas.map(function (a) { return '<a href="' + link({ aba: a[0] }) + '"' + (a[0] === atual ? ' aria-current="page"' : '') + '>' + a[1] + '</a>'; }).join('');
@@ -1044,13 +1056,14 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   }
   function telaAlertas(g) {
     var a = todosAlertas(g);
-    if (!a.length) { $('conteudo').innerHTML = '<p class="vazio">Nenhum alerta no período. Tudo em ordem.</p>'; return; }
+    if (!a.length) { $('conteudo').innerHTML = '<p class="vazio">Nenhum alerta no período. Tudo em ordem.</p>'; alertasGoogleNaAba(); return; }
     var h = '';
     ['alto', 'medio', 'baixo'].forEach(function (n) {
       var l = a.filter(function (x) { return x.nivel === n; });
       if (l.length) h += '<section class="cartao vidro"><h2>' + NIVEL[n] + '<small>' + l.length + '</small></h2>' + l.map(linhaAlerta).join('') + '</section>';
     });
     $('conteudo').innerHTML = h;
+    alertasGoogleNaAba();
   }
 
   // ------------------------------------------------ edição (ativar, pausar, orçamento)
@@ -1247,7 +1260,215 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   IC.ajustes = SV('<path d="M4 6h8m4 0h0M4 14h2m4 0h6M12 4v4M8 12v4"/>');
   IC.chave = SV('<circle cx="7.5" cy="12.5" r="3.2"/><path d="m10 10 6-6m-3 3 2 2"/>');
   IC.sugestao = SV('<path d="M10 3l1.8 4.2L16 9l-4.2 1.8L10 15l-1.8-4.2L4 9l4.2-1.8L10 3Z"/>');
-  var TITULOS = { sugestoes: ['Sugestões <em>da YA</em>', 'O que a YA recomenda mudar nas campanhas'], clientes: ['Clientes', 'Cada cliente, um painel próprio'], campanhas: ['Campanhas', 'Todas as campanhas do período'], relatorios: ['Relatórios <em>do Instagram</em>', 'Perfis ligados às contas de anúncio'], alertas: ['Alertas', 'O que precisa de atenção agora'], ajustes: ['Avisos', 'Notificações no celular'], acessos: ['Acessos <em>dos clientes</em>', 'Quem entra no painel de tráfego e o que cada um vê'] };
+  // ------------------------------------------------ Perfil da Empresa no Google (só leitura; rota /gbp no Worker)
+  // Só admin e equipe. Enquanto o Google não liberar a API (Fase 0), o Worker responde configurado:false e a tela mostra "Aguardando aprovação do Google".
+  IC.google = SV('<path d="M10 17.5s-5.5-4.7-5.5-9.2a5.5 5.5 0 0 1 11 0c0 4.5-5.5 9.2-5.5 9.2Z"/><circle cx="10" cy="8.3" r="2.1"/>');
+  var gbp = {}, gbpPedido = {}, gbpLocal = {};
+  var NOME_PER_G = { last_7d: 'últimos 7 dias', last_30d: 'últimos 30 dias', this_month: 'este mês', last_month: 'mês passado' };
+  function periodoG() { return ['last_30d', 'this_month', 'last_month'].indexOf(estado.periodo) >= 0 ? estado.periodo : 'last_7d'; }
+  function carregarGbp() {
+    var k = periodoG();
+    if (gbp[k]) return Promise.resolve(gbp[k]);
+    if (!gbpPedido[k]) gbpPedido[k] = pedir('/gbp?periodo=' + k).then(function (d) { gbp[k] = d; delete gbpPedido[k]; return d; }, function (e) { delete gbpPedido[k]; throw e; });
+    return gbpPedido[k];
+  }
+  function carregarGbpLocal(id) {
+    var k = id + ':' + periodoG();
+    if (gbpLocal[k]) return Promise.resolve(gbpLocal[k]);
+    return pedir('/gbp/local?id=' + encodeURIComponent(id) + '&periodo=' + periodoG()).then(function (d) { gbpLocal[k] = d; return d; });
+  }
+  function alertasGoogleAltos() { var v = gbp[periodoG()]; return v && v.alertas ? v.alertas.filter(function (a) { return a.nivel === 'alto'; }).length : 0; }
+  function estrelas(n) { n = Math.round(n || 0); return '<span class="gbp-estrelas" aria-label="' + n + ' de 5 estrelas">' + '★★★★★'.slice(0, n) + '<span class="gbp-apagada">' + '★★★★★'.slice(0, 5 - n) + '</span></span>'; }
+  var CAMPOS_G = { title: 'nome', categories: 'categoria', storefrontAddress: 'endereço', phoneNumbers: 'telefone', websiteUri: 'site', regularHours: 'horário', specialHours: 'horários especiais', moreHours: 'outros horários', profile: 'descrição', serviceArea: 'área de atendimento', openInfo: 'situação', serviceItems: 'serviços', labels: 'marcadores' };
+  function camposG(c) { var v = {}; String(c || '').split(',').forEach(function (x) { x = x.trim().split('.')[0]; if (x) v[CAMPOS_G[x] || x] = 1; }); return Object.keys(v).join(', '); }
+  function notaG(n) { return n == null ? '—' : (Math.round(n * 10) / 10).toFixed(1).replace('.', ','); }
+  function notaTxt(p) { return p.nota == null ? '—' : notaG(p.nota) + ' ★' + (p.totalAvaliacoes != null ? '<span class="sub-l">' + N(p.totalAvaliacoes) + ' avaliações</span>' : ''); }
+  function nomePerfil(p) { return p.cliente || p.nome || p.local; }
+  function vazioGoogle(v) {
+    var h = '<section class="cartao vidro"><span class="over">Perfil da Empresa no Google</span><h2>Aguardando aprovação do Google</h2><p class="meta" style="margin:8px 0 0">' + esc(v.motivo || 'O acesso ao Google ainda não foi liberado.') + '</p>' +
+      '<p class="meta" style="margin:8px 0 0">Quando estiver ligado, esta aba mostra para cada cliente: <b>visualizações do Perfil</b> (Pesquisa e Maps, celular e computador), <b>ligações</b>, <b>pedidos de rota</b>, <b>cliques no site</b>, <b>mensagens</b>, as <b>avaliações</b> (e quais estão sem resposta) e os <b>posts</b>. O Google entrega esses números com alguns dias de atraso, por isso não há "hoje" nem "ontem".</p>';
+    if (ehAdmin()) h += '<p class="meta" style="margin:8px 0 0">Situação técnica: banco ' + (v.d1 ? 'ligado' : '<b>não ligado</b>') + ' · conta do Google ' + (v.segredos ? 'conectada' : '<b>não conectada</b> (rodar <code>./google.sh</code> depois da aprovação)') + '.</p>';
+    return h + '</section>';
+  }
+  function notaPeriodoG(v) {
+    var iv = v.intervalo, aviso = ['today', 'yesterday'].indexOf(estado.periodo) >= 0 ? ' O Google não tem dados de hoje nem de ontem: aqui aparecem os últimos 7 dias com dados.' : '';
+    return iv ? '<p class="meta" style="margin:0 0 14px">' + data(iv.atual.since) + ' a ' + data(iv.atual.until) + ' · comparado com ' + data(iv.anterior.since) + ' a ' + data(iv.anterior.until) + (v.dadosAte ? ' · dados do Google até ' + data(v.dadosAte) : '') + '.' + aviso + '</p>' : '';
+  }
+  function linhaAlertaG(a, comLink) {
+    return '<div class="alerta"><span class="ponto ' + a.nivel + '" title="' + NIVEL[a.nivel] + '"></span><div><span class="tag ' + a.nivel + '" style="margin:0 8px 0 0">' + NIVEL[a.nivel] + '</span>' +
+      (comLink && a.local ? '<a href="' + link({ aba: 'google', gl: a.local }) + '">' + esc(a.perfil) + '</a>' : '<b>' + esc(a.perfil || 'Google') + '</b>') + '<br><span class="meta">' + esc(a.texto) + '</span></div></div>';
+  }
+  function blocoAlertasG(lista, comLink, titulo) {
+    if (!lista.length) return '';
+    return '<section class="cartao vidro"><h2>' + (titulo || 'Alertas do Google') + '<small>' + lista.length + '</small></h2>' + lista.map(function (a) { return linhaAlertaG(a, comLink); }).join('') + '</section>';
+  }
+  function kpisG(t, a) {
+    a = a || {};
+    return '<div class="dks">' +
+      kpiD(IC.olho, 'Visualizações', N(t.visualizacoes), delta(t.visualizacoes, a.visualizacoes), null, 'Quantas vezes o Perfil foi visto na Pesquisa e no Maps (soma, dia a dia, de quem viu em cada lugar). Não é o número de pessoas diferentes.') +
+      kpiD(IC.check, 'Ligações', N(t.ligacoes), delta(t.ligacoes, a.ligacoes), null, 'Toques no botão de ligar do Perfil.') +
+      kpiD(IC.alvo, 'Pedidos de rota', N(t.rotas), delta(t.rotas, a.rotas), null, 'Pessoas que pediram o caminho até o endereço.') +
+      kpiD(IC.cursor, 'Cliques no site', N(t.site), delta(t.site, a.site), null, 'Toques no link do site do Perfil.') +
+      kpiD(IC.sugestao, 'Mensagens', N(t.mensagens), delta(t.mensagens, a.mensagens), null, 'Toques no botão de mensagem do Perfil (ex.: WhatsApp).') + '</div>';
+  }
+  function telaGoogle() {
+    return carregarGbp().then(function (v) {
+      desenharRailGoogle();
+      if (!v.configurado && !(v.perfis || []).length) { $('conteudo').innerHTML = vazioGoogle(v); return; }
+      if (estado.gl) return carregarGbpLocal(estado.gl).then(function (d) { $('conteudo').innerHTML = '<a class="voltar" href="' + link({ aba: 'google', gl: '' }) + '">← Todos os Perfis</a>' + detalheGoogle(d); });
+      $('conteudo').innerHTML = listaGoogle(v);
+      if (ehAdmin()) pedir('/gbp/locais').then(function (l) { var b = document.getElementById('gbp-ligar'); if (b) b.innerHTML = ligarPerfis(l); }, function (e) { var b = document.getElementById('gbp-ligar'); if (b) b.innerHTML = '<p class="erro">' + esc(e.message) + '</p>'; });
+    }).catch(function (e) {
+      if (e.status === 401) { sair('Sua sessão terminou. Entre de novo.'); return; }
+      $('conteudo').innerHTML = e.status === 404 ? vazioGoogle({}) : '<p class="erro">Não foi possível carregar o Google: ' + esc(e.message) + '</p>'; // 404 = Worker ainda sem a parte do Google
+    });
+  }
+  function desenharRailGoogle() { var a = document.querySelector('.dash-rail a[href*="aba=google"] .n'); var n = alertasGoogleAltos(); if (!a && n) { var l = document.querySelector('.dash-rail a[href*="aba=google"]'); if (l) l.insertAdjacentHTML('beforeend', '<span class="n">' + n + '</span>'); } }
+  function listaGoogle(v) {
+    var ativos = v.perfis.filter(function (p) { return p.ativo; }), t = {}, a = {};
+    Object.keys(v.totais || {}).forEach(function (k) { t[k] = v.totais[k].atual; a[k] = v.totais[k].anterior; });
+    var h = notaPeriodoG(v);
+    if (v.conexao && v.conexao.ok === false) h += '<div class="aviso-chave">' + esc(v.conexao.erro || 'Falha ao ler o Google.') + '</div>';
+    if (!v.perfis.length) h += '<section class="cartao vidro"><p class="vazio">Nenhum Perfil encontrado ainda. A leitura do Google acontece de madrugada (entre 3h e 6h); os Perfis aparecem aqui depois da primeira rodada. Se continuar vazio, confira se a YAMB foi adicionada como Gerente nos Perfis dos clientes.</p></section>';
+    else h += kpisG(t, a);
+    h += blocoAlertasG(v.alertas || [], true);
+    if (v.perfis.length) h += '<p class="meta" style="margin:16px 0 14px">' + ativos.length + (ativos.length === 1 ? ' Perfil' : ' Perfis') + ' · clique para ver o detalhe.</p><div class="clientes">' + v.perfis.map(function (p) {
+      var na = (p.alertas || []).filter(function (x) { return x.nivel !== 'baixo'; }).length;
+      return '<a class="cli vidro' + (p.ativo ? '' : ' pausada') + '" href="' + link({ aba: 'google', gl: p.local }) + '">' + (na ? '<span class="tag medio alertas-n">' + na + ' alerta' + (na > 1 ? 's' : '') + '</span>' : '') +
+        '<div class="cab"><span class="mono" aria-hidden="true">' + esc(iniciais(nomePerfil(p))) + '</span><div><h3>' + esc(nomePerfil(p)) + '</h3><span class="emp">' + esc([p.categoria, p.endereco].filter(Boolean).join(' · ')) + (p.ativo ? '' : ' · sem acesso') + '</span></div></div>' +
+        '<dl><div><dt>Visualizações</dt><dd>' + N(p.atual.visualizacoes) + '</dd></div><div><dt>Ações</dt><dd>' + N(p.atual.acoes) + '<span class="sub-l">' + N(p.atual.ligacoes) + ' lig. · ' + N(p.atual.rotas) + ' rotas · ' + N(p.atual.site) + ' site · ' + N(p.atual.mensagens) + ' msg.</span></dd></div>' +
+        '<div><dt>Nota</dt><dd>' + notaTxt(p) + '</dd></div><div><dt>Sem resposta</dt><dd>' + N(p.semResposta || 0) + '</dd></div></dl>' +
+        '<div class="rodape-cli">' + delta(p.atual.visualizacoes, p.anterior.visualizacoes) + (p.contas.length ? '' : '<span class="tag">sem conta ligada</span>') + '</div></a>';
+    }).join('') + '</div>';
+    if (ehAdmin()) h += '<section class="cartao vidro" style="margin-top:16px" id="gbp-ligar"><p class="carregando">Carregando os Perfis para ligar…</p></section>';
+    return h + guiaGoogle();
+  }
+  function guiaGoogle() {
+    return '<details class="guia cartao vidro" style="margin-top:16px"><summary>O que é isso?</summary><dl>' +
+      '<dt>Visualizações</dt><dd>Quantas vezes o Perfil apareceu na Pesquisa e no Maps. O Google conta cada pessoa uma vez por dia em cada lugar, e o painel soma os dias: por isso o nome é "visualizações", não "pessoas".</dd>' +
+      '<dt>Ações</dt><dd>Ligações, pedidos de rota, cliques no site, mensagens (botão de mensagem, ex.: WhatsApp), reservas e cliques no cardápio.</dd>' +
+      '<dt>Como te encontraram</dt><dd>Palavras que as pessoas buscaram antes de ver o Perfil, por mês. "Marca" = buscaram pelo nome; "Descoberta" = buscaram o serviço (é o que mede o SEO local). Números baixos o Google só mostra como "menos de N".</dd>' +
+      '<dt>Atraso</dt><dd>O Google entrega os números com alguns dias de atraso. O painel lê tudo de madrugada.</dd>' +
+      '<dt>Regras do Google</dt><dd>Nome igual ao da fachada (sem cidade ou serviço a mais); nunca oferecer vantagem em troca de avaliação nem pedir só a clientes satisfeitos; a YAMB entra sempre como Gerente, nunca como proprietária.</dd></dl></details>';
+  }
+  function ligarPerfis(l) {
+    if (!l.perfis || !l.perfis.length) return '<h2>Ligar Perfis às contas</h2><p class="meta">Nenhum Perfil veio do Google ainda.</p>';
+    var contas = (l.contas || []).slice().sort(function (a, b) { return a.nome.localeCompare(b.nome, 'pt-BR'); });
+    return '<h2>Ligar Perfis às contas<small>só administrador</small></h2><p class="meta" style="margin:6px 0 12px">Marque a(s) conta(s) de anúncio de cada Perfil. É assim que o Perfil aparece no painel do cliente (aba Google e cartão no Resumo). Isso fica só no painel: nada muda no Google.</p>' +
+      l.perfis.map(function (p) {
+        return '<details class="gbp-lig"><summary><b>' + esc(p.cliente || p.nome) + '</b> <span class="meta">' + esc(p.endereco || '') + (p.ativo ? '' : ' · sem acesso') + ' · ' + (p.contas.length ? p.contas.length + ' conta(s)' : 'nenhuma conta') + '</span></summary>' +
+          '<form data-gbp-ligar="' + esc(p.local) + '"><label class="rotulo" for="gc-' + esc(p.local.replace(/\D/g, '')) + '">Nome do cliente (aparece no painel)</label><input class="busca" id="gc-' + esc(p.local.replace(/\D/g, '')) + '" name="cliente" maxlength="80" autocomplete="off" value="' + esc(p.cliente || '') + '" placeholder="' + esc(p.nome || '') + '">' +
+          '<div class="ac-lista" style="margin:10px 0">' + contas.map(function (c) { return '<label><input type="checkbox" name="conta" value="' + c.id + '"' + (p.contas.indexOf(c.id) >= 0 ? ' checked' : '') + '><span>' + esc(c.nome) + '</span></label>'; }).join('') +
+          p.contas.filter(function (c) { return !contas.some(function (x) { return x.id === c; }); }).map(function (c) { return '<label><input type="checkbox" name="conta" value="' + esc(c) + '" checked><span>' + esc(c) + '</span></label>'; }).join('') + '</div>' +
+          '<div class="linha-botoes"><span class="meta" data-gbp-msg></span><button type="submit" class="botao-ouro p">Salvar</button></div></form></details>';
+      }).join('');
+  }
+  $('conteudo').addEventListener('submit', function (e) {
+    var f = e.target.closest('[data-gbp-ligar]'); if (!f) return;
+    e.preventDefault();
+    var bt = f.querySelector('button[type=submit]'), msg = f.querySelector('[data-gbp-msg]'); bt.disabled = true; msg.textContent = 'Salvando…';
+    enviar('/gbp/vincular', { local: f.getAttribute('data-gbp-ligar'), cliente: f.elements.cliente.value.trim(), contas: [].filter.call(f.querySelectorAll('input[name=conta]'), function (i) { return i.checked; }).map(function (i) { return i.value; }) })
+      .then(function () { gbp = {}; gbpLocal = {}; msg.textContent = 'Salvo.'; bt.disabled = false; }, function (er) { msg.textContent = er.message; bt.disabled = false; });
+  });
+  function graficoG(dias) {
+    if (!dias || !dias.length) return '<p class="vazio">Sem dados por dia no período.</p>';
+    var W = 760, H = 200, pe = 44, pt = 12, pb = 28, n = dias.length, max = Math.max.apply(null, dias.map(function (x) { return x.visualizacoes; }).concat([1])), bw = (W - pe - 16) / n, svg = '';
+    for (var i = 0; i <= 4; i++) { var y = pt + (H - pt - pb) * i / 4; svg += '<line x1="' + pe + '" x2="' + (W - 16) + '" y1="' + y + '" y2="' + y + '" stroke="rgba(247,228,206,.07)"/><text x="' + (pe - 6) + '" y="' + (y + 4) + '" fill="rgba(247,228,206,.5)" font-size="10" text-anchor="end">' + N(max * (1 - i / 4)) + '</text>'; }
+    dias.forEach(function (x, i) {
+      var h = (H - pt - pb) * x.visualizacoes / max, x0 = pe + i * bw;
+      svg += '<rect x="' + (x0 + bw * .15) + '" y="' + (H - pb - h) + '" width="' + (bw * .7) + '" height="' + h + '" rx="3" fill="url(#ourogbp)"><title>' + esc(data(x.dia) + ': ' + N(x.visualizacoes) + ' visualizações · ' + N(x.ligacoes) + ' ligações · ' + N(x.rotas) + ' rotas · ' + N(x.site) + ' cliques no site · ' + N(x.mensagens) + ' mensagens') + '</title></rect>';
+      if (n <= 14 || i % Math.ceil(n / 10) === 0) svg += '<text x="' + (x0 + bw / 2) + '" y="' + (H - 8) + '" fill="rgba(247,228,206,.5)" font-size="10" text-anchor="middle">' + data(x.dia) + '</text>';
+    });
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc('Visualizações do Perfil por dia, até ' + N(max) + ' num dia.') + '"><defs><linearGradient id="ourogbp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F5C86F"/><stop offset="1" stop-color="#845721"/></linearGradient></defs>' + svg + '</svg>';
+  }
+  function barrasG(lista) {
+    var max = Math.max.apply(null, lista.map(function (x) { return x[1] || 0; }).concat([1]));
+    return lista.map(function (x) { return '<div class="barra"><span>' + esc(x[0]) + '</span><span class="trilho"><i style="width:' + Math.max(3, (x[1] || 0) / max * 100).toFixed(0) + '%"></i></span><span class="v"><b>' + N(x[1]) + '</b></span></div>'; }).join('');
+  }
+  function dataHora(iso) { return iso ? new Date(iso).toLocaleDateString('pt-BR') : '—'; }
+  function detalheGoogle(d) {
+    if (!d.configurado && !d.perfil) return vazioGoogle(d);
+    if (d.erro) return '<p class="erro">' + esc(d.erro) + '</p>';
+    var p = d.perfil, t = p.atual, a = p.anterior, nm = d.nomesMetricas || {};
+    var h = '<div class="cabcli"><span class="mono" aria-hidden="true">' + esc(iniciais(nomePerfil(p))) + '</span><div><h2>' + esc(nomePerfil(p)) + '</h2><span class="emp">' + esc([p.nome !== nomePerfil(p) ? p.nome : '', p.categoria, p.endereco].filter(Boolean).join(' · ')) +
+      (p.mapsUri ? ' · <a href="' + esc(p.mapsUri) + '" target="_blank" rel="noopener">abrir no Maps</a>' : '') + '</span></div></div>';
+    h += notaPeriodoG(d);
+    h += blocoAlertasG(d.alertas || [], false, 'Alertas deste Perfil');
+    h += kpisG(t, a);
+    var extras = [];
+    if (t.reservas || a.reservas) extras.push([nm.BUSINESS_BOOKINGS || 'Reservas', t.reservas]);
+    if (t.cardapio || a.cardapio) extras.push([nm.BUSINESS_FOOD_MENU_CLICKS || 'Cliques no cardápio', t.cardapio]);
+    h += '<div class="gbp-2"><section class="cartao vidro"><h2>Onde viram<small>visualizações</small></h2>' + barrasG([['Pesquisa do Google', t.pesquisa], ['Google Maps', t.maps]]) + '<h2 style="margin-top:18px">Em qual aparelho</h2>' + barrasG([['Celular', t.celular], ['Computador', t.computador]]) +
+      (extras.length ? '<h2 style="margin-top:18px">Outras ações</h2>' + barrasG(extras) : '') + '</section>' +
+      '<section class="cartao vidro"><h2>Visualizações por dia</h2>' + graficoG(d.diario) + '</section></div>';
+    // palavras
+    var pal = (d.buscas && d.buscas.palavras) || [];
+    var marca = pal.filter(function (x) { return x.marca; }), desc = pal.filter(function (x) { return !x.marca; });
+    var val = function (x) { return x.valor != null ? N(x.valor) : (x.limite != null ? 'menos de ' + N(x.limite) : '—'); };
+    h += '<section class="cartao vidro"><h2>Como te encontraram<small>' + (d.buscas && d.buscas.mes ? esc(d.buscas.mes.split('-').reverse().join('/')) : 'sem dados') + '</small></h2>' +
+      (pal.length ? '<p class="meta">Palavras buscadas antes de ver o Perfil, no mês. ' + desc.length + ' de descoberta (procuraram o serviço) e ' + marca.length + ' de marca (procuraram o nome).</p><div class="tabela"><table><caption class="sr">Palavras buscadas no mês</caption><thead><tr><th scope="col">Palavra</th><th scope="col">Tipo</th><th scope="col">Visualizações no mês</th></tr></thead><tbody>' +
+        pal.slice(0, 30).map(function (x) { return '<tr><td>' + esc(x.palavra) + '</td><td><span class="tag">' + (x.marca ? 'Marca' : 'Descoberta') + '</span></td><td class="num">' + val(x) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="vazio">O Google ainda não mandou as palavras buscadas deste Perfil.</p>') + '</section>';
+    // avaliações
+    var av = d.avaliacoes || [], semResp = av.filter(function (x) { return !x.resposta; }).length;
+    var nt = d.nota || [], ini = nt[0], fim = nt[nt.length - 1];
+    h += '<section class="cartao vidro"><h2>Avaliações<small>' + (p.nota != null ? notaG(p.nota) + ' ★ · ' : '') + N(p.totalAvaliacoes || 0) + ' no total</small></h2>' +
+      '<p class="meta">' + N(p.semResposta || 0) + ' sem resposta' + (ini && fim && ini.dia !== fim.dia ? ' · nota ' + notaG(ini.media) + ' em ' + data(ini.dia) + ' → ' + notaG(fim.media) + ' em ' + data(fim.dia) : '') + '. Primeiro as de 1 a 3 estrelas sem resposta; depois as mais recentes. Responder em até 24–48 h, sem expor dados do cliente.</p>' +
+      (av.length ? av.map(function (x) {
+        return '<div class="gbp-aval">' + estrelas(x.estrelas) + ' <b>' + esc(x.autor || 'Anônimo') + '</b> <span class="meta">' + dataHora(x.atualizada || x.criada) + (x.editada_em ? ' · editada' : '') + '</span>' + (x.resposta ? '' : ' <span class="tag ' + (x.estrelas <= 3 ? 'alto' : 'medio') + '">Sem resposta</span>') +
+          (x.comentario ? '<p>' + esc(x.comentario) + '</p>' : '<p class="meta">Só estrelas, sem texto.</p>') + (x.resposta ? '<p class="gbp-resp">' + esc(x.resposta) + '</p>' : '') + '</div>';
+      }).join('') : '<p class="vazio">Nenhuma avaliação lida ainda.</p>') + (semResp && p.mapsUri ? '<p class="meta" style="margin-top:10px">Para responder, abra o Perfil no Google (a resposta pelo painel fica para a próxima fase).</p>' : '') + '</section>';
+    // posts
+    var po = d.posts || [], TIPO = { STANDARD: 'Novidade', EVENT: 'Evento', OFFER: 'Oferta', ALERT: 'Aviso' };
+    h += '<section class="cartao vidro"><h2>Posts<small>' + po.length + '</small></h2>' + (po.length ? po.map(function (x) {
+      return '<div class="gbp-aval"><span class="tag">' + esc(TIPO[x.tipo] || x.tipo || 'Post') + '</span> <span class="meta">' + dataHora(x.criado) + (x.inicio ? ' · evento ' + data(x.inicio) + (x.fim && x.fim !== x.inicio ? ' a ' + data(x.fim) : '') : '') + (x.estado && x.estado !== 'LIVE' ? ' · ' + esc(x.estado) : '') + '</span><p>' + esc(x.texto || '') + '</p></div>';
+    }).join('') : '<p class="vazio">Nenhum post no Perfil. O ideal é 1 por semana.</p>') + '</section>';
+    // informações e completude
+    var hr = d.horarios || {}, c = d.completude || { itens: [] };
+    h += '<div class="gbp-2"><section class="cartao vidro"><h2>Informações do Perfil</h2><dl class="gbp-info">' +
+      '<div><dt>Horário</dt><dd>' + (hr.regular && hr.regular.length ? hr.regular.map(esc).join('<br>') : '—') + '</dd></div>' +
+      '<div><dt>Horários especiais</dt><dd>' + (hr.especiais && hr.especiais.length ? hr.especiais.map(esc).join('<br>') : 'nenhum cadastrado') + '</dd></div>' +
+      '<div><dt>Telefone</dt><dd>' + esc(p.telefone || '—') + '</dd></div><div><dt>Site</dt><dd>' + (p.site ? esc(p.site) : '—') + '</dd></div>' +
+      '<div><dt>Fotos do proprietário</dt><dd>' + N(p.nFotos) + (p.ultimaFoto ? '<span class="sub-l">a mais nova em ' + dataHora(p.ultimaFoto) + '</span>' : '') + '</dd></div></dl>' +
+      (d.googleMudou ? '<div class="aviso-chave" style="margin-top:12px">O Google mudou sozinho: <b>' + esc(camposG(d.googleMudou.campos)) + '</b>. Confira no Perfil e aceite ou corrija.</div>' : '') +
+      (hr.descricao ? '<p class="meta gbp-desc" style="margin-top:10px">' + esc(hr.descricao.slice(0, 400)) + (hr.descricao.length > 400 ? '…' : '') + '</p>' : '') + '</section>' +
+      '<section class="cartao vidro"><h2>Perfil completo<small>' + (c.nota != null ? c.nota + '%' : '—') + '</small></h2>' + c.itens.map(function (x) { return '<div class="gbp-item"><span class="tag ' + (x.ok ? 'baixo' : 'medio') + '">' + (x.ok ? 'OK' : 'Falta') + '</span> ' + esc(x.nome) + '</div>'; }).join('') + '</section></div>';
+    return h + guiaGoogle();
+  }
+  // Sub-aba "Google" no painel do cliente e cartão no Resumo (só admin e equipe).
+  function perfisDaConta(v, id) { return (v.perfis || []).filter(function (p) { return p.contas.indexOf(id) >= 0; }); }
+  function googleDoCliente(id) {
+    var caixa = document.getElementById('gbp-cli'); if (!caixa) return;
+    carregarGbp().then(function (v) {
+      if (!v.configurado && !(v.perfis || []).length) { caixa.innerHTML = vazioGoogle(v); return; }
+      var ps = perfisDaConta(v, id);
+      if (!ps.length) { caixa.innerHTML = '<section class="cartao vidro"><p class="vazio">Nenhum Perfil do Google ligado a esta conta.' + (ehAdmin() ? ' Ligue na aba <a href="' + link({ aba: 'google' }) + '">Google</a> (parte "Ligar Perfis às contas").' : ' Peça ao administrador para ligar o Perfil na aba Google.') + '</p></section>'; return; }
+      var atual = ps.filter(function (p) { return p.local === estado.gl; })[0] || ps[0];
+      var chips = ps.length > 1 ? '<div class="filtros">' + ps.map(function (p) { return '<a class="chip" href="' + link({ gl: p.local }) + '"' + (p.local === atual.local ? ' aria-pressed="true"' : '') + '>' + esc(nomePerfil(p)) + '</a>'; }).join('') + '</div>' : '';
+      return carregarGbpLocal(atual.local).then(function (d) { if (document.getElementById('gbp-cli') === caixa) caixa.innerHTML = chips + detalheGoogle(d); });
+    }).catch(function (e) { caixa.innerHTML = e.status === 404 ? vazioGoogle({}) : '<p class="erro">Não foi possível carregar o Google: ' + esc(e.message) + '</p>'; });
+  }
+  function cartaoGoogleResumo(id) {
+    var b = document.getElementById('gbp-bloco'); if (!b) return;
+    carregarGbp().then(function (v) {
+      if (!v.configurado) return; // dormente: o Resumo fica como sempre foi
+      var ps = perfisDaConta(v, id); if (!ps.length || document.getElementById('gbp-bloco') !== b) return;
+      b.hidden = false;
+      b.innerHTML = '<h2>Perfil no Google<small>' + esc(NOME_PER_G[periodoG()]) + (v.dadosAte ? ' · dados até ' + data(v.dadosAte) : '') + '</small></h2><div class="clientes seg-grade">' + ps.map(function (p) {
+        var na = (p.alertas || []).filter(function (x) { return x.nivel !== 'baixo'; }).length;
+        return '<a class="cli vidro" href="' + link({ sub: 'google', gl: p.local }) + '"><div class="cab"><span class="mono" aria-hidden="true">G</span><div><h3>' + esc(nomePerfil(p)) + '</h3><span class="emp">' + esc(p.endereco || '') + '</span></div></div>' +
+          '<dl><div><dt>Visualizações</dt><dd>' + N(p.atual.visualizacoes) + ' ' + delta(p.atual.visualizacoes, p.anterior.visualizacoes) + '</dd></div><div><dt>Ações</dt><dd>' + N(p.atual.acoes) + ' ' + delta(p.atual.acoes, p.anterior.acoes) + '</dd></div>' +
+          '<div><dt>Nota</dt><dd>' + notaTxt(p) + '</dd></div><div><dt>Sem resposta</dt><dd>' + N(p.semResposta || 0) + '</dd></div></dl>' + (na ? '<div class="rodape-cli"><span class="tag medio">' + na + ' alerta' + (na > 1 ? 's' : '') + '</span></div>' : '') + '</a>';
+      }).join('') + '</div>';
+    }).catch(function () {});
+  }
+  function alertasGoogleNaAba() {
+    carregarGbp().then(function (v) {
+      if (!v.configurado || !(v.alertas || []).length || estado.aba !== 'alertas') return;
+      var c = $('conteudo'); if (c) c.insertAdjacentHTML('beforeend', blocoAlertasG(v.alertas, true, 'Perfil no Google'));
+    }).catch(function () {});
+  }
+
+  var TITULOS = { sugestoes: ['Sugestões <em>da YA</em>', 'O que a YA recomenda mudar nas campanhas'], clientes: ['Clientes', 'Cada cliente, um painel próprio'], campanhas: ['Campanhas', 'Todas as campanhas do período'], relatorios: ['Relatórios <em>do Instagram</em>', 'Perfis ligados às contas de anúncio'], google: ['Perfil <em>no Google</em>', 'Visualizações, ligações, rotas, avaliações e posts de cada Perfil (só leitura)'], alertas: ['Alertas', 'O que precisa de atenção agora'], ajustes: ['Avisos', 'Notificações no celular'], acessos: ['Acessos <em>dos clientes</em>', 'Quem entra no painel de tráfego e o que cada um vê'] };
   function montarCasca(g) {
     var t = TITULOS[estado.aba] || ['Painel de tráfego', ''];
     if (ehCliente()) { if (estado.aba === 'clientes') t = [g.contas.length === 1 ? 'Sua conta' : 'Suas contas', 'Cada conta, um painel próprio']; else if (estado.aba === 'campanhas') t = ['Suas campanhas', 'Todas as campanhas do período']; }
@@ -1260,7 +1481,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   function railGeral(g) {
     var ns = sugs && sugs.periodo === estado.periodo ? sugs.sugestoes.length : 0, na = todosAlertas(g).length;
     var it = ehCliente() ? [['cliente', 'Painel', IC.resumo, 0], ['clientes', g.contas.length === 1 ? 'Conta' : 'Contas', IC.publico, 0], ['campanhas', 'Campanhas', IC.campanhas, 0], ['relatorios', 'Relatórios', IC.anuncios, 0]]
-      : [['geral', 'Visão geral', IC.resumo, 0], ['sugestoes', 'Sugestões', IC.sugestao, ns], ['clientes', 'Clientes', IC.publico, 0], ['campanhas', 'Campanhas', IC.campanhas, 0], ['relatorios', 'Relatórios', IC.anuncios, 0], ['alertas', 'Alertas', IC.sino, na], ['ajustes', 'Avisos', IC.ajustes, 0]];
+      : [['geral', 'Visão geral', IC.resumo, 0], ['sugestoes', 'Sugestões', IC.sugestao, ns], ['clientes', 'Clientes', IC.publico, 0], ['campanhas', 'Campanhas', IC.campanhas, 0], ['relatorios', 'Relatórios', IC.anuncios, 0], ['google', 'Google', IC.google, alertasGoogleAltos()], ['alertas', 'Alertas', IC.sino, na], ['ajustes', 'Avisos', IC.ajustes, 0]];
     if (ehAdmin()) it.push(['acessos', 'Acessos', IC.chave, 0]);
     return '<nav class="dash-rail" aria-label="Seções do painel">' + it.map(function (x) {
       return '<a href="' + link({ aba: x[0] }) + '"' + (x[0] === estado.aba ? ' aria-current="page"' : '') + '>' + x[2] + '<span>' + x[1] + '</span>' + (x[3] ? '<span class="n">' + x[3] + '</span>' : '') + '</a>';
@@ -1402,9 +1623,11 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   function telaCliente(d) {
     clienteAtual = d;
     var c = d.conta, m = c.moeda, sub = estado.sub || 'resumo', t = Object.assign({ moeda: m }, d.totais), ant = d.anterior || {};
+    var subs = ehCliente() ? DASH_SUBS : DASH_SUBS.concat([['google', 'Google']]); // Perfil no Google: só admin e equipe
+    if (sub === 'google' && ehCliente()) sub = 'resumo';
     var rot = rotResultado(d);
     var h = '<div class="dash"><nav class="dash-rail" aria-label="Seções do cliente">' +
-      DASH_SUBS.map(function (s) {
+      subs.map(function (s) {
         var n = s[0] === 'campanhas' ? d.campanhas.length : s[0] === 'conjuntos' ? d.conjuntos.length : s[0] === 'anuncios' ? d.anuncios.length : null;
         return '<a href="' + link({ sub: s[0], camp: '' }) + '"' + (s[0] === sub ? ' aria-current="page"' : '') + '>' + IC[s[0]] + '<span>' + s[1] + '</span>' + (n != null ? '<span class="n">' + n + '</span>' : '') + '</a>';
       }).join('') + '<hr>' + (ehCliente() ? (geral && geral.contas.length > 1 ? '<a href="' + link({ aba: 'clientes' }) + '">' + IC.publico + '<span>Suas contas</span></a>' : '') + '<a href="' + link({ aba: 'relatorios' }) + '">' + IC.anuncios + '<span>Relatórios</span></a>'
@@ -1425,6 +1648,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
         kpiD(IC.alvo, 'Alcance', N(t.alcance), delta(t.alcance, ant.alcance), serie(d, 'alcance'), 'Pessoas diferentes que viram os anúncios.') +
         kpiD(IC.olho, 'Impressões', N(t.impressoes), delta(t.impressoes, ant.impressoes), serie(d, 'impressoes'), 'Quantas vezes os anúncios apareceram na tela.') + '</div>';
       h += '<section class="cartao vidro" id="seg-bloco">' + blocoSeg(segs[estado.periodo], c.id) + '</section>';
+      if (!ehCliente()) h += '<section class="cartao vidro" id="gbp-bloco" hidden></section>';
       h += funisPorTipo(d.campanhas, m, 'Funis por tipo de resultado');
       h += '<div class="dg1"><div class="meds">' + medidorTipo(pri, m) + medidor('Custo por clique', R(t.cpc || null, m), t.cpc, ant.cpc, true, 'Menor é melhor') + '</div>' +
         '<section class="cartao vidro dgraf">' + graficoDia(d, m, pri) + '</section>' +
@@ -1438,9 +1662,12 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     else if (sub === 'anuncios') h += anunciosCliente(d, m);
     else if (sub === 'publico') h += publicoCliente(d, m);
     else if (sub === 'diario') h += diarioCliente(d, m);
+    else if (sub === 'google') h += '<div id="gbp-cli"><p class="carregando">Carregando o Perfil no Google…</p></div>';
     h += '</div></div>';
     $('conteudo').innerHTML = h;
     if (sub === 'resumo' && segVelho()) carregarSeg().then(function (s) { var b = document.getElementById('seg-bloco'); if (b && clienteAtual && clienteAtual.conta.id === c.id) b.innerHTML = blocoSeg(s, c.id); }, function (e) { var b = document.getElementById('seg-bloco'); if (b) b.innerHTML = '<h2>Perfil e seguidores</h2><p class="erro">' + esc(e.message) + '</p>'; });
+    if (sub === 'resumo' && !ehCliente()) cartaoGoogleResumo(c.id);
+    if (sub === 'google') googleDoCliente(c.id);
     if (estado.camp) abrirCampanha(estado.camp, true); else fecharCampanha(true);
   }
 
@@ -1772,7 +1999,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
       : p.tipo === 'editar-sug' ? enviar('/decidir', { id: p.x.id, decisao: 'aceitar', valor: Number($('dlg-valor').value), autor: autor, periodo: estado.periodo })
       : p.tipo === 'desfazer' ? enviar('/desfazer', { registro: p.x.registro, autor: autor })
       : enviar('/decidir', { id: p.x.id, decisao: p.tipo === 'recusar' ? 'recusar' : 'aceitar', autor: autor, motivo: $('dlg-motivo').value, periodo: estado.periodo });
-    req.then(function () { dlg.close(); geral = null; clientes = {}; ig = null; igPerfis = {}; return carregarSugestoes(true).then(function () { render(); }); })
+    req.then(function () { dlg.close(); geral = null; clientes = {}; ig = null; igPerfis = {}; gbp = {}; gbpLocal = {}; return carregarSugestoes(true).then(function () { render(); }); })
       .catch(function (e) { $('dlg-erro').textContent = e.message; })
       .then(function () { bt.disabled = false; bt.textContent = txt; });
   });
@@ -1931,7 +2158,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   });
   $('conteudo').addEventListener('toggle', function (e) { if (e.target.id === 'guia') gravarLocal('yamb-trafego-guia', e.target.open ? '1' : '0'); }, true);
   $('periodos').addEventListener('click', function (e) { var b = e.target.closest('[data-p]'); if (b) ir({ periodo: b.getAttribute('data-p') }); });
-  $('atualizar').addEventListener('click', function () { geral = null; clientes = {}; ig = null; igPerfis = {}; sugs = null; render(); });
+  $('atualizar').addEventListener('click', function () { geral = null; clientes = {}; ig = null; igPerfis = {}; sugs = null; gbp = {}; gbpLocal = {}; render(); });
   $('sair').addEventListener('click', function () { sair(); });
   window.addEventListener('hashchange', function () { var cli = estado.cliente, aba = estado.aba, sub = estado.sub; render(); if (lerEstado().cliente !== cli || lerEstado().aba !== aba || lerEstado().sub !== sub) window.scrollTo(0, 0); });
 
@@ -1962,7 +2189,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     var foco = document.activeElement;
     if (foco && /^(INPUT|SELECT|TEXTAREA)$/.test(foco.tagName)) return;
     var y = window.scrollY;
-    geral = null; clientes = {}; ig = null; igPerfis = {}; sugs = null;
+    geral = null; clientes = {}; ig = null; igPerfis = {}; sugs = null; gbp = {}; gbpLocal = {};
     Promise.resolve(render(true)).then(function () { window.scrollTo(0, y); });
   }
   function ligarAtualizacao() { clearInterval(timerAtualiza); timerAtualiza = setInterval(atualizarSozinho, ATUALIZA_MS); }
@@ -1977,7 +2204,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   }
   function sair(msg) {
     if (token && !msg) enviar('/sair', {}).catch(function () {});
-    clearInterval(timerAtualiza); token = null; eu = null; guardar(CHAVE, null); geral = null; clientes = {}; ig = null; igPerfis = {}; sugs = null;
+    clearInterval(timerAtualiza); token = null; eu = null; guardar(CHAVE, null); geral = null; clientes = {}; ig = null; igPerfis = {}; sugs = null; gbp = {}; gbpLocal = {};
     mostrar('entrar'); $('erro-senha').textContent = msg || ''; $('senha').value = '';
     if (matchMedia('(pointer:fine)').matches) ($('usuario').value ? $('senha') : $('usuario')).focus();
   }

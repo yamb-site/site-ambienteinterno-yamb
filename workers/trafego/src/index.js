@@ -1,5 +1,6 @@
 import { vigiar, statusVigia, lerArquivo, avisar } from "./vigia.js";
 import { buildPushHTTPRequest } from "@pushforge/builder";
+import { estadoGBP, sincronizarGBP, visaoGBP, localGBP, statusGBP, locaisGBP, vincularGBP, resumoGBP } from "./google.js";
 
 // YAMB — serviço intermediário do Painel de Tráfego (Cloudflare Worker).
 // Lê campanhas e desempenho na Marketing API do Meta com o token guardado como segredo
@@ -31,6 +32,9 @@ import { buildPushHTTPRequest } from "@pushforge/builder";
 //   GET/POST /config                      avisos no celular (as regras das sugestões são da YA e não se editam pelo painel)
 //   POST /push/inscrever · /push/sair · /push/teste   notificações no celular (Web Push, sem serviço de terceiros)
 //   Agendado (cron, a cada 15 min): urgentes avisam na hora (7h–22h); o resto nas horas configuradas
+//   Perfil da Empresa no Google (só leitura, src/google.js; dormente sem D1 TRAFEGO_DB + segredos GOOGLE_*):
+//   GET /gbp?periodo= · GET /gbp/local?id=locations/…&periodo= · GET /gbp/status (admin e equipe; cliente não entra)
+//   GET /gbp/locais · POST /gbp/vincular {local, contas, cliente}  (só admin; a ligação Perfil ↔ act_ fica só no D1)
 //
 // Escrita no Meta: SÓ por /decidir e /desfazer, com o segredo separado META_TOKEN_GERENCIAR (ads_management),
 // só nas ações listadas em ACOES, e sempre conferindo o estado atual da campanha antes de mudar.
@@ -51,7 +55,7 @@ const NO_AR = new Set(["ACTIVE", "IN_PROCESS", "WITH_ISSUES"]);
 // Anúncios parados pelo Meta: entram na lista de anúncios do cliente e viram alerta (não mexem nos totais, que vêm das campanhas).
 const ANUNCIO_PROBLEMA = ["DISAPPROVED", "PENDING_REVIEW", "WITH_ISSUES", "PENDING_BILLING_INFO"];
 const ANUNCIOS_LISTA = JSON.stringify(["ACTIVE", "IN_PROCESS", "WITH_ISSUES", "PAUSED", "ADSET_PAUSED", "CAMPAIGN_PAUSED", "DISAPPROVED", "PENDING_REVIEW", "PENDING_BILLING_INFO"]);
-const ROTAS_ESCRITA = ["/decidir", "/desfazer", "/editar", "/config", "/push/inscrever", "/push/sair", "/push/teste", "/avisos/inscrever", "/avisos/sair", "/avisos/teste", "/entrar", "/sair", "/acessos/salvar", "/acessos/remover"];
+const ROTAS_ESCRITA = ["/decidir", "/desfazer", "/editar", "/config", "/push/inscrever", "/push/sair", "/push/teste", "/avisos/inscrever", "/avisos/sair", "/avisos/teste", "/entrar", "/sair", "/acessos/salvar", "/acessos/remover", "/gbp/vincular"];
 // O que o cliente pode pedir (tudo só leitura e filtrado pelas contas dele).
 const ROTAS_CLIENTE = ["/eu", "/sair", "/contas", "/painel", "/cliente", "/instagram", "/instagram/perfil", "/seguidores"];
 // Resultados que o painel destaca, na ordem de prioridade (o primeiro encontrado vira "resultado").
@@ -115,6 +119,10 @@ export default {
     if (!quem) return json({ erro: "Sessão encerrada. Entre de novo." }, 401, cors);
     if (quem.papel === "cliente" && !ROTAS_CLIENTE.includes(url.pathname)) return json({ erro: "Seu acesso é só de leitura." }, 403, cors);
     if (url.pathname.startsWith("/acessos") && quem.papel !== "admin") return json({ erro: "Só o administrador mexe nos acessos." }, 403, cors);
+    if (url.pathname === "/gbp" || url.pathname.startsWith("/gbp/")) { // Perfil no Google: lê só do D1, não depende do META_TOKEN
+      try { const r = await rotaGBP(env, ctx, request, url, quem, escrita); return json(r, r.status || 200, cors); }
+      catch (e) { return json({ erro: String(e.message || e) }, 502, cors); }
+    }
     if (!env.META_TOKEN) return json({ erro: "META_TOKEN não configurado no Worker." }, 500, cors);
 
     const periodo = PERIODOS.includes(url.searchParams.get("periodo")) ? url.searchParams.get("periodo") : "last_7d";
@@ -1230,6 +1238,8 @@ async function montarResumo(env, ctx) {
   partes.push(nUrg || nAt ? `Alertas abertos: ${nUrg ? `${nUrg} urgente${nUrg > 1 ? "s" : ""} (${lista(urgentes, 4)})` : "nenhum urgente"}${nAt ? `, ${nAt} de atenção` : ""}` : "Nenhum alerta aberto");
   if (terminando.length) partes.push(`Terminam em até 3 dias: ${lista(terminando.map((t) => `${t.campanha} (${t.conta}, ${quando(t.dias)})`), 3)}`);
   if (semAcesso.length) partes.push(`Sem acesso pela API: ${lista(semAcesso, 3)} (abrir no Gerenciador)`);
+  const gbp = await resumoGBP(env).catch(() => null); // só quando o Google estiver ligado e houver alerta urgente
+  if (gbp) partes.push(gbp.texto);
   const sino = "Resumo do tráfego · " + partes.join(". ") + ".";
   const push = {
     title: `YA · Tráfego de ontem: ${dinheiro(gasto, m)}`,
@@ -1237,7 +1247,7 @@ async function montarResumo(env, ctx) {
       terminando.length ? `${terminando.length} campanha${terminando.length > 1 ? "s terminam" : " termina"} em até 3 dias` : ""].filter(Boolean).join(" · ") + ".",
     url: "/interno/trafego/#aba=geral", tag: "yamb-trafego-resumo",
   };
-  return { em: new Date().toISOString(), dia: ontem.intervalo.atual.since, sino, push, numeros: { gasto, comGasto, urgentes: nUrg, atencao: nAt, terminando, semAcesso } };
+  return { em: new Date().toISOString(), dia: ontem.intervalo.atual.since, sino, push, numeros: { gasto, comGasto, urgentes: nUrg, atencao: nAt, terminando, semAcesso, ...(gbp ? { googleUrgentes: gbp.urgentes } : {}) } };
 }
 
 // Às 8h (Brasília), uma vez por dia: resumo no sino do interno e no celular de quem ativou os avisos do tráfego.
@@ -1260,6 +1270,8 @@ async function checagemAgendada(env, ctx) {
   const n = cfg.notificacoes;
   const agora = new Date(Date.now() - 3 * 3600e3); // Brasília
   const hora = agora.getUTCHours(), minuto = agora.getUTCMinutes();
+  // Perfil da Empresa no Google: lê de madrugada (3h–6h), poucos Perfis por vez. Sem D1 ou sem os segredos do Google, não faz nada.
+  if (hora >= 3 && hora < 6 && estadoGBP(env).configurado) ctx.waitUntil(sincronizarGBP(env).catch((e) => console.log("google falhou:", e.message)));
   await resumoManha(env, ctx, cfg).catch((e) => console.log("resumo falhou:", e.message));
   if (hora >= 6 && hora <= 23) {
     // estado de cada conta no KV (para conferir sem abrir o painel); de hora em hora, também a prévia do resumo
@@ -1859,6 +1871,43 @@ function painelDoCliente(g, ids) {
     totais: somar(campanhas), anterior: somarMetricas(porConta.map((c) => c.anterior).filter(Boolean)),
     categorias: agrupar(campanhas, (k) => k.categoria), plataformas: juntarPlataformas(porConta.flatMap((c) => c.plataformas)),
   };
+}
+
+// ---------------------------------------------------------------- Perfil da Empresa no Google (só leitura)
+// Admin e equipe leem; só o admin liga Perfis às contas. Cliente não chega aqui (fora de ROTAS_CLIENTE).
+const PERIODOS_GBP = ["last_7d", "last_30d", "this_month", "last_month", "tudo"];
+async function rotaGBP(env, ctx, request, url, quem, escrita) {
+  const p = url.pathname, periodo = PERIODOS_GBP.includes(url.searchParams.get("periodo")) ? url.searchParams.get("periodo") : "last_7d";
+  if (quem.papel !== "admin" && quem.papel !== "equipe") return { erro: "Sem acesso.", status: 403 };
+  if (p === "/gbp/vincular" && escrita) {
+    if (quem.papel !== "admin") return { erro: "Só o administrador liga Perfis às contas.", status: 403 };
+    const corpo = await request.json().catch(() => ({}));
+    const r = await vincularGBP(env, corpo);
+    if (r.ok) await registrar(env, { estado: "ajustes", autor: quem.nome, sugestao: { titulo: `Perfil no Google ligado a ${r.contas.length} conta(s) de anúncio` } });
+    return r.erro ? { ...r, status: 400 } : r;
+  }
+  if (escrita) return { erro: "Rota não encontrada.", status: 404 };
+  if (p === "/gbp") return visaoGBP(env, periodo);
+  if (p === "/gbp/local") {
+    const id = url.searchParams.get("id") || "";
+    if (!/^locations\/\d+$/.test(id)) return { erro: "Perfil inválido.", status: 400 };
+    return localGBP(env, id, periodo);
+  }
+  if (p === "/gbp/status") {
+    // ?rodar=1 (só admin): roda uma sincronização agora (só pedidos de leitura ao Google), para conferir depois da Fase 0.
+    if (url.searchParams.get("rodar") === "1") {
+      if (quem.papel !== "admin") return { erro: "Só o administrador.", status: 403 };
+      return { rodada: await sincronizarGBP(env, { descobrir: url.searchParams.get("descobrir") === "1" }), ...(await statusGBP(env)) };
+    }
+    return statusGBP(env);
+  }
+  if (p === "/gbp/locais") {
+    if (quem.papel !== "admin") return { erro: "Só o administrador.", status: 403 };
+    let lista = [];
+    try { if (env.META_TOKEN) lista = (await comCache(ctx, "contas", () => contas(env))).contas.map((c) => ({ id: c.id, nome: c.nome, ativa: c.ativa })); } catch { /* sem a lista do Meta, liga pelo número */ }
+    return locaisGBP(env, lista);
+  }
+  return { erro: "Rota não encontrada.", status: 404 };
 }
 
 // ---------------------------------------------------------------- utilidades
