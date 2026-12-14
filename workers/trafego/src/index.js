@@ -483,7 +483,7 @@ function agruparAlertas(c) {
     const camps = [...new Set(l.map((y) => y.k))];
     if (camps.length < 2) continue;
     for (const y of l) y.x.agrupado = true;
-    const nomes = camps.map((k) => k.nome);
+    const nomes = camps.map((k) => String(k.nome || "").replace(/\s+/g, " ").trim()); // nomes de post vêm com quebra de linha
     const frase = ALERTA_EM_GRUPO[texto] || (/^Termina em \d+ dias$/.test(texto) ? texto.replace("Termina", "terminando") : `com o alerta “${texto}”`);
     c.avisos = [...(c.avisos || []), { nivel: l[0].x.nivel, texto: `${camps.length} campanhas ${frase}: ${lista(nomes, 3)}`, grupo: true, campanhas: nomes }];
   }
