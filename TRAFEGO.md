@@ -2,6 +2,12 @@
 
 Memória do **YA - Tráfego**. Mais recente primeiro. **Sem tokens e sem dados de clientes** — este repositório é público.
 
+## 2026-12-14 — Token novo do Meta; retrato e aviso de seguidores corrigidos
+- **Token novo** (gravado pelo dono com `./token.sh`, não vence): agora tem `instagram_basic`, `instagram_manage_insights` e outras `instagram_*`. **Falta só `read_insights`** — o Explorador não oferece para este app (provável: acrescentar ao app "YAMB Painel de Trafego" um caso de uso de Páginas; não conferido). Com isso os 10 perfis do Instagram (inclusive São Bento, Lito, Caju 10 e Erica, que entram pelo perfil que assina os anúncios) têm ganhos, alcance, visitas e cliques. Página do Facebook: só o total (`followers_count`/`fan_count`); os ganhos saem do retrato `segdia:` (7 dias a partir de ~22/12/2026; 30 dias a partir de ~14/01/2027).
+- **`token.sh`** passou a exportar `CLOUDFLARE_ACCOUNT_ID` da diretoria e `CLOUDFLARE_API_TOKEN` de `~/.cf-yamb-token` (sem isso o wrangler usava outro login: "Authentication error").
+- **`retratoSeguidores`:** se o `segdia:<hoje>` já existe, completa só os IDs que faltam, lendo o `segcache:` (até 1 h) — sem chamar o Meta e sem sobrescrever. Perfil que aparece no meio do dia entra no mesmo dia (se alguém abriu o painel na última hora).
+- **Aviso de permissão:** saiu a faixa do topo do cartão "Perfil e seguidores". No Instagram, linha pequena só se faltar `instagram_*`; na Página, linha "Seguidores ganhos da Página: o Meta não informa para este app, então saem do retrato diário do painel (neste período, a partir de DD/MM/AAAA)". O navegador busca os seguidores de novo a cada 15 min (antes guardava na memória da aba sem prazo).
+
 ## 2026-12-14 — Perfil da Empresa no Google: Fase 1 (só leitura, dormente)
 - **Plano aprovado pelo dono** (com a revisão do YA - SEO). Fase 0 (aprovação da API no Google, OAuth, convites de Gerente) **ainda não feita**: o código fica **dormente** — sem o D1 `TRAFEGO_DB` ou sem os segredos `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`/`GOOGLE_REFRESH_TOKEN`, o cron não faz nada e as rotas respondem `{configurado:false}` ("Aguardando aprovação do Google").
 - **Código:** `workers/trafego/src/google.js` (OAuth → access token na memória/KV `gtoken` por até 50 min, nunca logado; só GET às APIs do Perfil; JSON desmontado no D1 com `json_each`), rotas `GET /gbp`, `/gbp/local`, `/gbp/status` (admin e equipe), `GET /gbp/locais` + `POST /gbp/vincular` (só admin; a ligação Perfil ↔ `act_` fica só no D1). Cliente não entra (fora de `ROTAS_CLIENTE`).
