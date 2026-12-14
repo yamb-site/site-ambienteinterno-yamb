@@ -82,6 +82,43 @@ async function criaQuadro(env, quem, nome, tipo, cliente) {
   return id;
 }
 
+/* Cópia do Trello. Ids copiados = "t" + id do Trello, então repetir a cópia atualiza em vez de duplicar.
+   Um card só é sobrescrito se mudou no Trello depois da última mudança feita aqui (vale a mudança mais recente).
+   Cada pedido traz o quadro e um pedaço do resto (o script manda poucos cards por vez). */
+const tid = (v) => /^t[0-9a-f]{24}$/.test(v || '');
+async function importaTrello(env, b) {
+  const q = b.quadro || {}, t = agora();
+  if (!/^[0-9a-f]{24}$/.test(q.trello_id || '')) throw new Error('quadro sem trello_id');
+  const tipo = q.tipo === 'cliente' ? 'cliente' : 'equipe', cliente = tipo === 'cliente' ? txt(q.cliente, 80).toUpperCase() : null, nome = txt(q.nome, 80) || cliente;
+  let ql = await um(env, 'SELECT id FROM quadros WHERE trello_id=?', q.trello_id), novo = false;
+  if (!ql) ql = cliente ? await um(env, 'SELECT id FROM quadros WHERE cliente=? AND arquivado=0 AND trello_id IS NULL', cliente) : await um(env, "SELECT id FROM quadros WHERE tipo='equipe' AND nome=? AND arquivado=0 AND trello_id IS NULL", nome);
+  if (!ql) { ql = { id: await criaQuadro(env, 'Trello', nome, tipo, cliente) }; novo = true; }
+  const qid = ql.id, st = [env.DB.prepare('UPDATE quadros SET trello_id=? WHERE id=?').bind(q.trello_id, qid)];
+  // colunas e etiquetas: nome e ordem seguem o Trello; "finaliza" só na criação (depois quem manda é a equipe)
+  for (const k of b.colunas || []) if (tid(k.id)) st.push(env.DB.prepare('INSERT INTO colunas (id, quadro_id, nome, ordem, finaliza) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, ordem=excluded.ordem')
+    .bind(k.id, qid, txt(k.nome, 40) || 'Lista', +k.ordem || 0, k.finaliza ? 1 : 0));
+  for (const e of b.etiquetas || []) if (tid(e.id)) st.push(env.DB.prepare('INSERT INTO etiquetas (id, quadro_id, nome, cor) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, cor=excluded.cor')
+    .bind(e.id, qid, txt(e.nome, 30) || 'Etiqueta', /^#[0-9a-f]{6}$/i.test(e.cor) ? e.cor : '#F5C86F'));
+  // colunas padrão vazias ("A fazer", "Em desenvolvimento", "Pronto") saem quando o quadro ganha as listas do Trello
+  if (b.limparPadrao && (b.colunas || []).length) st.push(env.DB.prepare("DELETE FROM colunas WHERE quadro_id=? AND id NOT LIKE 't%' AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.coluna_id=colunas.id)").bind(qid));
+  for (const c of b.cards || []) {
+    if (!tid(c.id) || !tid(c.coluna_id)) continue;
+    const em = +c.atualizado_em || t, prazo = /^\d{4}-\d{2}-\d{2}$/.test(c.prazo || '') ? c.prazo : null;
+    st.push(env.DB.prepare(`INSERT INTO cards (id, quadro_id, coluna_id, ordem, titulo, descricao, responsaveis, prazo, etiquetas, checklist, criado_por, criado_em, atualizado_em, concluido_em, arquivado)
+      VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'Trello',?11,?12,(SELECT CASE WHEN finaliza=1 THEN ?12 END FROM colunas WHERE id=?3),?13)
+      ON CONFLICT(id) DO UPDATE SET coluna_id=excluded.coluna_id, ordem=excluded.ordem, titulo=excluded.titulo, descricao=excluded.descricao, responsaveis=excluded.responsaveis, prazo=excluded.prazo,
+        etiquetas=excluded.etiquetas, checklist=excluded.checklist, atualizado_em=excluded.atualizado_em, concluido_em=excluded.concluido_em, arquivado=excluded.arquivado
+      WHERE ?14 = 1 OR excluded.atualizado_em > cards.atualizado_em`)
+      .bind(c.id, qid, c.coluna_id, +c.ordem || 0, txt(c.titulo, 200) || '(sem título)', txt(c.descricao, 20000), JSON.stringify(lista(c.responsaveis).filter((r) => EQUIPE[r])), prazo,
+        JSON.stringify(lista(c.etiquetas).filter(tid)), JSON.stringify(lista(c.checklist).slice(0, 60).map((i) => ({ id: txt(i.id, 30) || novoId(), t: txt(i.t, 300), ok: !!i.ok })).filter((i) => i.t)), +c.criado_em || em, em, c.arquivado ? 1 : 0, b.forcar ? 1 : 0));
+    st.push(env.DB.prepare("INSERT INTO historico (card_id, quadro_id, quem, acao, em) SELECT ?,?,'Trello','copiou do Trello',? WHERE NOT EXISTS (SELECT 1 FROM historico WHERE card_id=? AND acao='copiou do Trello')").bind(c.id, qid, t, c.id));
+  }
+  for (const m of b.comentarios || []) if (tid(m.id) && tid(m.card_id)) st.push(env.DB.prepare('INSERT INTO comentarios (id, card_id, quem, texto, em) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM cards WHERE id=?) ON CONFLICT(id) DO UPDATE SET texto=excluded.texto')
+    .bind(m.id, m.card_id, txt(m.quem, 60) || 'Trello', txt(m.texto, 4000), +m.em || t, m.card_id));
+  await env.DB.batch(st);
+  return { ok: true, quadro_id: qid, novo, comandos: st.length };
+}
+
 async function api(req, env, ctx, url) {
   const p = url.pathname.replace(/^\/api/, '').split('/').filter(Boolean), m = req.method;
   if (m === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
@@ -106,6 +143,10 @@ async function api(req, env, ctx, url) {
     if (!env.BACKUP_TOKEN || req.headers.get('authorization') !== 'Bearer ' + env.BACKUP_TOKEN) return erro(req, 'sem acesso', 403);
     const o = await env.ARQ.getWithMetadata('a:' + p[1], { type: 'arrayBuffer' });
     return o.value ? new Response(o.value, { headers: { 'content-type': (o.metadata && o.metadata.tipo) || 'application/octet-stream' } }) : erro(req, 'não achei', 404);
+  }
+  if (p[0] === 'importar-trello' && m === 'POST') { // cópia do Trello (trello/copia.mjs): só com o token de importação
+    if (!env.IMPORT_TOKEN || req.headers.get('authorization') !== 'Bearer ' + env.IMPORT_TOKEN) return erro(req, 'sem acesso', 403);
+    return json(req, await importaTrello(env, await req.json()));
   }
 
   const quem = await leSessao(env, req);
