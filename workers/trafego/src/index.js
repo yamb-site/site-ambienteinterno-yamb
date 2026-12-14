@@ -1693,11 +1693,19 @@ async function montarSeguidores(env, ctx, periodo) {
       const ganhos = n.ganhos || porKV(histIni, null, "pg", p, num(x.followers_count ?? x.fan_count));
       return { id: p, nome: x.name, link: x.link || null, seguidores: x.followers_count != null ? num(x.followers_count) : null, curtidas: x.fan_count != null ? num(x.fan_count) : null,
         ganhos, anterior: n.anterior || porKV(histAntIni, histFimAnt, "pg", p, null),
-        avisoGanhos: ganhos ? (ganhos.fonte === "retrato" ? "Calculado pelo retrato diário do painel." : null) : faltam.includes("read_insights") ? "Falta a permissão read_insights no token do Meta. Até ela entrar, o painel calcula os ganhos pelo retrato diário, que começou em 14/12/2026." : (x.access_token ? "O Meta não informou os seguidores ganhos da Página neste período." : "Sem acesso aos números da Página (o token não tem função de administrador nela).") };
+        avisoGanhos: ganhos ? (ganhos.fonte === "retrato" ? "Calculado pelo retrato diário do painel." : null) : faltam.includes("read_insights") ? avisoRetratoPagina(r) : (x.access_token ? "O Meta não informou os seguidores ganhos da Página neste período." : "Sem acesso aos números da Página (o token não tem função de administrador nela).") };
     });
     return { id: b.c.id, nome: b.c.nome, instagram, paginas, anuncio: b.anuncio };
   });
   return { atualizado: new Date().toISOString(), periodo, intervalo: r, faltam, contas: contasSaida, diag };
+}
+
+// Sem read_insights o Meta não dá os ganhos da Página: eles saem do retrato diário, que começou em 14/12/2026.
+// O período fecha quando houver retrato do dia anterior ao início dele (7 dias → 22/12; 30 dias → 14/01/2027).
+function avisoRetratoPagina(r) {
+  const hoje = Date.parse(intervalos("today").atual.since), ini = Date.parse(r.atual.since);
+  const quando = new Date(Date.parse("2026-12-15") + Math.max(0, hoje - ini)).toISOString().slice(0, 10).split("-").reverse().join("/");
+  return `Seguidores ganhos da Página: o Meta não informa para este app, então saem do retrato diário do painel (neste período, a partir de ${quando}).`;
 }
 
 // Retrato diário dos seguidores (cron, uma vez por dia): base para os ganhos quando o Meta não informar.

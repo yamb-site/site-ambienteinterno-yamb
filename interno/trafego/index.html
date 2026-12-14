@@ -1325,15 +1325,16 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     h += '</div></div>';
     $('conteudo').innerHTML = h;
     fecharCampanha(true);
-    if (!segs[estado.periodo]) carregarSeg().then(function (s) { document.querySelectorAll('[data-seg]').forEach(function (td) { td.innerHTML = celSeg(s, td.getAttribute('data-seg')); }); }, function () { document.querySelectorAll('[data-seg]').forEach(function (td) { td.innerHTML = '—'; }); });
+    if (segVelho()) carregarSeg().then(function (s) { document.querySelectorAll('[data-seg]').forEach(function (td) { td.innerHTML = celSeg(s, td.getAttribute('data-seg')); }); }, function () { document.querySelectorAll('[data-seg]').forEach(function (td) { td.innerHTML = '—'; }); });
   }
 
   // ---- Perfil e seguidores (Instagram, Página do Facebook e ganhos com anúncio), rota /seguidores
   var segs = {}, segPedido = {};
+  function segVelho() { var x = segs[estado.periodo]; return !x || Date.now() - x._em >= 15 * 60e3; }
   function carregarSeg() {
     var k = estado.periodo;
-    if (segs[k]) return Promise.resolve(segs[k]);
-    if (!segPedido[k]) segPedido[k] = pedir('/seguidores?periodo=' + k).then(function (d) { segs[k] = d; delete segPedido[k]; return d; }, function (e) { delete segPedido[k]; throw e; });
+    if (segs[k] && Date.now() - segs[k]._em < 15 * 60e3) return Promise.resolve(segs[k]);
+    if (!segPedido[k]) segPedido[k] = pedir('/seguidores?periodo=' + k).then(function (d) { d._em = Date.now(); segs[k] = d; delete segPedido[k]; return d; }, function (e) { delete segPedido[k]; throw e; });
     return segPedido[k];
   }
   function saldo(v) { return v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + N(Math.abs(v)); }
@@ -1358,7 +1359,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     if (!s) return h + '<p class="vazio">Carregando os números do perfil…</p>';
     var c = (s.contas || []).filter(function (x) { return x.id === id; })[0];
     if (!c) return h + '<p class="vazio">Sem dados de perfil para esta conta.</p>';
-    if (!ehCliente() && s.faltam && s.faltam.length) h += '<div class="aviso-chave">O token do Meta ainda não tem: <b>' + s.faltam.map(esc).join('</b>, <b>') + '</b>. Sem isso, os seguidores ganhos, o alcance, as visitas e os cliques do perfil ficam de fora (os ganhos passam a sair do retrato diário do painel). Peça ao YA - Tráfego o passo a passo para gerar o token de novo.</div>';
+    var faltaIG = !ehCliente() && (s.faltam || []).filter(function (x) { return /^instagram_/.test(x); });
     h += '<div class="clientes seg-grade">';
     c.instagram.forEach(function (p) {
       var a = p.anterior || {}, g = p.ganhos;
@@ -1369,7 +1370,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
         linhaSeg('Pessoas alcançadas', p.alcance, a.alcance, 'Pessoas diferentes que viram algo do perfil (posts, stories, reels), com ou sem anúncio') +
         linhaSeg('Visitas ao perfil', p.visitas, a.visitas) +
         linhaSeg('Cliques no link e botões', p.cliquesLink, a.cliquesLink, 'Toques no link da bio e nos botões de contato do perfil') + '</dl>' +
-        (p.avisoGanhos ? '<p class="meta" style="margin:8px 0 0">' + esc(p.avisoGanhos) + '</p>' : '') + '</div>';
+        (faltaIG.length ? '<p class="meta" style="margin:8px 0 0">Falta no token do Meta: ' + faltaIG.map(esc).join(', ') + '. Sem isso, ganhos, alcance, visitas e cliques do Instagram ficam de fora; é preciso gerar o token de novo.</p>' : p.avisoGanhos ? '<p class="meta" style="margin:8px 0 0">' + esc(p.avisoGanhos) + '</p>' : '') + '</div>';
     });
     if (!c.instagram.length) h += '<div class="cli vidro"><div class="cab"><span class="mono" aria-hidden="true">IG</span><div><h3>Instagram</h3></div></div><p class="meta">' + (ehCliente() ? 'Nenhum perfil do Instagram ligado a esta conta.' : 'Perfil não ligado à conta de anúncio. No Meta, conecte o Instagram do cliente à conta de anúncio para ver os números aqui.') + '</p></div>';
     c.paginas.forEach(function (p) {
@@ -1439,7 +1440,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     else if (sub === 'diario') h += diarioCliente(d, m);
     h += '</div></div>';
     $('conteudo').innerHTML = h;
-    if (sub === 'resumo' && !segs[estado.periodo]) carregarSeg().then(function (s) { var b = document.getElementById('seg-bloco'); if (b && clienteAtual && clienteAtual.conta.id === c.id) b.innerHTML = blocoSeg(s, c.id); }, function (e) { var b = document.getElementById('seg-bloco'); if (b) b.innerHTML = '<h2>Perfil e seguidores</h2><p class="erro">' + esc(e.message) + '</p>'; });
+    if (sub === 'resumo' && segVelho()) carregarSeg().then(function (s) { var b = document.getElementById('seg-bloco'); if (b && clienteAtual && clienteAtual.conta.id === c.id) b.innerHTML = blocoSeg(s, c.id); }, function (e) { var b = document.getElementById('seg-bloco'); if (b) b.innerHTML = '<h2>Perfil e seguidores</h2><p class="erro">' + esc(e.message) + '</p>'; });
     if (estado.camp) abrirCampanha(estado.camp, true); else fecharCampanha(true);
   }
 
