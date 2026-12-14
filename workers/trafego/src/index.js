@@ -1703,15 +1703,33 @@ async function montarSeguidores(env, ctx, periodo) {
 // Retrato diário dos seguidores (cron, uma vez por dia): base para os ganhos quando o Meta não informar.
 async function lerSegDia(env, dia) { return env.YAMB_TRAFEGO.get("segdia:" + dia, "json"); }
 async function retratoSeguidores(env, ctx) {
-  const dia = intervalos("today").atual.since;
-  if (await env.YAMB_TRAFEGO.get("segdia:" + dia)) return;
-  const d = await seguidoresGeral(env, ctx, "last_7d");
-  const o = { em: new Date().toISOString(), ig: {}, pg: {} };
-  for (const c of d.contas) {
-    for (const p of c.instagram) if (p.seguidores != null) o.ig[p.id] = p.seguidores;
-    for (const p of c.paginas) if (p.seguidores != null || p.curtidas != null) o.pg[p.id] = p.seguidores ?? p.curtidas;
+  const dia = intervalos("today").atual.since, chave = "segdia:" + dia;
+  const juntar = (o, d) => { // acrescenta só os IDs que faltam; nunca sobrescreve o que já foi gravado no dia
+    let novos = 0;
+    for (const c of d.contas || []) {
+      for (const p of c.instagram || []) if (p.seguidores != null && o.ig[p.id] == null) { o.ig[p.id] = p.seguidores; novos++; }
+      for (const p of c.paginas || []) { const v = p.seguidores ?? p.curtidas; if (v != null && o.pg[p.id] == null) { o.pg[p.id] = v; novos++; } }
+    }
+    return novos;
+  };
+  const salvo = await env.YAMB_TRAFEGO.get(chave, "json");
+  if (!salvo) { // primeiro retrato do dia: consulta o Meta (ou usa o resultado guardado de até 15 min)
+    const o = { em: new Date().toISOString(), ig: {}, pg: {} };
+    juntar(o, await seguidoresGeral(env, ctx, "last_7d"));
+    await env.YAMB_TRAFEGO.put(chave, JSON.stringify(o), { expirationTtl: 400 * 86400 });
+    return;
   }
-  await env.YAMB_TRAFEGO.put("segdia:" + dia, JSON.stringify(o), { expirationTtl: 400 * 86400 });
+  // Já tem retrato hoje: completa com perfis que apareceram depois (ex.: token novo), lendo só o que o painel já guardou
+  // no KV (segcache:, até 1h). Não chama o Meta; se não houver nada novo, sai sem gravar.
+  salvo.ig = salvo.ig || {}; salvo.pg = salvo.pg || {};
+  let novos = 0;
+  for (const per of ["last_7d", "today", "yesterday", "last_30d", "this_month", "last_month"]) {
+    const d = await env.YAMB_TRAFEGO.get("segcache:" + per, "json");
+    if (d) novos += juntar(salvo, d);
+  }
+  if (!novos) return;
+  salvo.completado = new Date().toISOString();
+  await env.YAMB_TRAFEGO.put(chave, JSON.stringify(salvo), { expirationTtl: 400 * 86400 });
 }
 
 // ---------------------------------------------------------------- usuários e sessões
