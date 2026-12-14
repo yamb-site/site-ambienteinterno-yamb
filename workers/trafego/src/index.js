@@ -24,6 +24,7 @@ import { buildPushHTTPRequest } from "@pushforge/builder";
 //   /sugestoes?periodo=last_7d       sugestões (regras sobre os números de cada conta) + histórico de decisões
 //   GET /instagram?periodo=...           relatório do Instagram de cada cliente (números do período e do período anterior)
 //   GET /instagram/perfil?id=<ig>&periodo=...  detalhe de um perfil: dia a dia, posts, ideias da YA (só leitura)
+//   GET /seguidores?periodo=...[&id=act_..]  perfil do Instagram e Página de cada conta: seguidores, ganhos no período, ganhos com anúncio
 //   POST /decidir  {id, decisao}          aceitar (aplica no Meta) ou recusar uma sugestão
 //   POST /desfazer {registro, autor}      desfaz uma mudança aplicada
 //   POST /editar   {objeto, nivel, acao, valor, autor}  ativar, pausar ou mudar orçamento (campanha, conjunto, anúncio)
@@ -52,7 +53,7 @@ const ANUNCIO_PROBLEMA = ["DISAPPROVED", "PENDING_REVIEW", "WITH_ISSUES", "PENDI
 const ANUNCIOS_LISTA = JSON.stringify(["ACTIVE", "IN_PROCESS", "WITH_ISSUES", "PAUSED", "ADSET_PAUSED", "CAMPAIGN_PAUSED", "DISAPPROVED", "PENDING_REVIEW", "PENDING_BILLING_INFO"]);
 const ROTAS_ESCRITA = ["/decidir", "/desfazer", "/editar", "/config", "/push/inscrever", "/push/sair", "/push/teste", "/avisos/inscrever", "/avisos/sair", "/avisos/teste", "/entrar", "/sair", "/acessos/salvar", "/acessos/remover"];
 // O que o cliente pode pedir (tudo só leitura e filtrado pelas contas dele).
-const ROTAS_CLIENTE = ["/eu", "/sair", "/contas", "/painel", "/cliente", "/instagram", "/instagram/perfil"];
+const ROTAS_CLIENTE = ["/eu", "/sair", "/contas", "/painel", "/cliente", "/instagram", "/instagram/perfil", "/seguidores"];
 // Resultados que o painel destaca, na ordem de prioridade (o primeiro encontrado vira "resultado").
 const RESULTADOS = [
   ["onsite_conversion.messaging_conversation_started_7d", "Conversas iniciadas"],
@@ -96,6 +97,14 @@ export default {
         if (url.pathname === "/avisos/hoje") { const d = await postagensDoDia(env); return json({ ...d, mensagem: mensagemAvisos(d) }, 200, cors); }
       } catch (e) { return json({ erro: e.message }, 500, cors); }
       return json({ erro: "Rota não encontrada." }, 404, cors);
+    }
+    if (url.pathname === "/conferir") {
+      // Conferência técnica sem login: só com uma chave de uso único gravada no KV por quem tem acesso à Cloudflare (conferir:<n>, vale 30 min).
+      const n = url.searchParams.get("n") || "";
+      if (!/^[a-f0-9]{32,}$/.test(n) || !(await env.YAMB_TRAFEGO.get("conferir:" + n))) return json({ erro: "Não autorizado." }, 401, cors);
+      const per = PERIODOS.includes(url.searchParams.get("periodo")) ? url.searchParams.get("periodo") : "last_7d";
+      try { return json(await seguidoresGeral(env, ctx, per, url.searchParams.get("forcar") === "1"), 200, { ...cors, "Cache-Control": "no-store" }); }
+      catch (e) { return json({ erro: String(e.message || e) }, 502, cors); }
     }
     if (url.pathname === "/entrar") {
       const corpo = await request.json().catch(() => ({}));
@@ -148,6 +157,12 @@ export default {
         if (!perfil) return json({ erro: "Esse perfil não é do seu acesso." }, 403, cors);
         const det = await comCache(ctx, "ig2:" + id + ":" + periodo, () => instagramPerfil(env, perfil, periodo));
         return json(quem.papel === "cliente" ? { ...det, ideias: [] } : det, 200, cors); // as ideias da YA são da equipe
+      }
+      if (url.pathname === "/seguidores") {
+        const id = url.searchParams.get("id") || "";
+        if (id && !/^act_\d+$/.test(id)) return json({ erro: "Conta inválida." }, 400, cors);
+        if (id && quem.papel === "cliente" && !quem.contas.includes(id)) return json({ erro: "Essa conta não é do seu acesso." }, 403, cors);
+        return json(seguidoresPara(await seguidoresGeral(env, ctx, periodo), quem, id), 200, cors);
       }
       if (url.pathname === "/cliente") {
         const id = url.searchParams.get("id") || "";
@@ -339,6 +354,7 @@ async function painel(env, periodo) {
     const falhas = [conj, anun, rapido].filter((x) => x.erro).map((x) => x.erro);
     if (falhas.length) k.falhas = falhas;
     k.saude = saude(k);
+    agruparAlertas(k);
     return k;
   }).concat(lista.filter((c) => c.semAcesso).map((c) => contaSemDados(c, { erro: c.erro, codigo: c.codigo })));
   const campanhas = porConta.flatMap((c) => c.campanhas);
@@ -447,6 +463,30 @@ function montarConta(conta, campanhas, ins, anterior, plat, insAnt, dias) {
   };
   c.saude = saude(c);
   return c;
+}
+
+// A mesma regra repetida em várias campanhas da conta vira um alerta só da conta
+// (ex.: "6 campanhas com orçamento total quase no fim: A, B, C e mais 3"). As campanhas continuam com a etiqueta,
+// marcada como agrupada, mas a contagem (visão geral, alertas, resumo das 8h, retrato) conta uma vez por conta.
+const ALERTA_EM_GRUPO = {
+  "Orçamento total quase no fim": "com orçamento total quase no fim",
+  "Gastando sem resultado no período": "gastando sem resultado no período",
+  "Com problema no Meta": "com problema no Meta",
+  "Frequência alta: o público está vendo muito o mesmo anúncio": "com frequência alta (o público está vendo muito o mesmo anúncio)",
+  "CTR baixo (menos de 0,5%): revisar criativo ou público": "com CTR baixo (menos de 0,5%): revisar criativo ou público",
+  "Termina hoje ou amanhã": "terminando hoje ou amanhã",
+};
+function agruparAlertas(c) {
+  const por = {};
+  for (const k of c.campanhas || []) for (const x of k.alertas || []) (por[x.texto] = por[x.texto] || []).push({ k, x });
+  for (const [texto, l] of Object.entries(por)) {
+    const camps = [...new Set(l.map((y) => y.k))];
+    if (camps.length < 2) continue;
+    for (const y of l) y.x.agrupado = true;
+    const nomes = camps.map((k) => k.nome);
+    const frase = ALERTA_EM_GRUPO[texto] || (/^Termina em \d+ dias$/.test(texto) ? texto.replace("Termina", "terminando") : `com o alerta “${texto}”`);
+    c.avisos = [...(c.avisos || []), { nivel: l[0].x.nivel, texto: `${camps.length} campanhas ${frase}: ${lista(nomes, 3)}`, grupo: true, campanhas: nomes }];
+  }
 }
 
 // Nota de saúde da conta (0–100): começa em 100 e perde pontos pelo que está ruim no período.
@@ -1150,7 +1190,7 @@ function alertasAbertos(g) {
   const a = [];
   for (const c of g.contas) {
     for (const x of c.avisos || []) a.push({ ...x, conta: c.nome });
-    for (const k of c.campanhas || []) for (const x of k.alertas || []) a.push({ ...x, conta: c.nome, campanha: k.nome });
+    for (const k of c.campanhas || []) for (const x of k.alertas || []) if (!x.agrupado) a.push({ ...x, conta: c.nome, campanha: k.nome });
   }
   for (const c of g.contasInativas || []) for (const x of c.avisos || []) a.push({ ...x, conta: c.nome });
   return a;
@@ -1159,7 +1199,7 @@ function alertasAbertos(g) {
 // Estado de cada conta (o que a visão geral mostra), guardado no KV a cada checagem: "trafego:estado".
 function estadoContas(g) {
   const conta = (c) => {
-    const al = [...(c.avisos || []), ...(c.campanhas || []).flatMap((k) => k.alertas || [])];
+    const al = [...(c.avisos || []), ...(c.campanhas || []).flatMap((k) => (k.alertas || []).filter((x) => !x.agrupado))];
     return { id: c.id, nome: c.nome, status: c.status, motivo: c.motivo || null, semAcesso: !!c.semAcesso, erro: c.erro || null, ativas: c.ativas || 0,
       hoje: c.hoje ? c.hoje.gasto : null, seteDias: c.seteDias ? c.seteDias.gasto : null, orcamentoDia: c.orcamentoDia || null, minDiario: c.minDiario ?? null,
       limite: c.limite || null, proximoFim: c.proximoFim || null, anunciosProblema: (c.anunciosProblema || []).length, falhas: c.falhas || null,
@@ -1225,6 +1265,7 @@ async function checagemAgendada(env, ctx) {
     // estado de cada conta no KV (para conferir sem abrir o painel); de hora em hora, também a prévia do resumo
     const g = await comCache(ctx, "painel5:last_7d", () => painel(env, "last_7d")).catch(() => null);
     if (g) await env.YAMB_TRAFEGO.put("trafego:estado", JSON.stringify(estadoContas(g)));
+    await retratoSeguidores(env, ctx).catch((e) => console.log("retrato de seguidores falhou:", e.message)); // uma vez por dia
     if (minuto < 15) await montarResumo(env, ctx).then((r) => env.YAMB_TRAFEGO.put("trafego:resumo-previa", JSON.stringify(r))).catch((e) => console.log("prévia do resumo falhou:", e.message));
   }
   if (!n.ativo) return;
@@ -1445,6 +1486,232 @@ function ideiasInstagram({ posts, totais, anterior, dias, seguidoresNovos }) {
     passos: ["Rever os últimos posts antes da queda.", "Fazer 1 post de enquete ou pergunta para entender o que o público quer ver."] });
   const peso = { alto: 0, medio: 1, baixo: 2 };
   return ideias.sort((a, b) => peso[a.nivel] - peso[b.nivel]);
+}
+
+// ---------------------------------------------------------------- Seguidores (perfil do Instagram e Página do Facebook de cada conta)
+// Bloco "Perfil / Seguidores" do painel do cliente e coluna "Seguidores" da visão geral. Só leitura.
+// - Instagram: perfil ligado à conta de anúncio (edge instagram_accounts); se não houver, o perfil usado nos anúncios da própria conta.
+// - Página do Facebook: a Página que assina os anúncios da própria conta (creative.actor_id). Nunca "todas as Páginas do token",
+//   para um cliente não ver a Página de outro.
+// - Ganhos no período: follows_and_unfollows (Instagram) e page_daily_follows_unique/unfollows (Página). Se o Meta não der,
+//   a série follower_count (só os últimos 30 dias) ou a diferença do retrato diário guardado no KV (segdia:<data>).
+// - Ganhos com anúncio: actions das campanhas no período (like = curtidas/seguidores da Página; *follow* = Instagram, quando o Meta informar).
+// read_insights: sem ela o Meta devolve os números da Página vazios (sem erro). Conferido em 14/12/2026.
+const PERMS_SEGUIDORES = ["instagram_basic", "instagram_manage_insights", "pages_read_engagement", "pages_show_list", "read_insights"];
+const SEG_CACHE_MIN = 15; // o Cache API não segura em *.workers.dev; o resultado fica no KV por 15 min
+
+async function seguidoresGeral(env, ctx, periodo, forcar) {
+  const chave = "segcache:" + periodo;
+  if (!forcar) {
+    const kv = await env.YAMB_TRAFEGO.get(chave, "json");
+    if (kv && Date.now() - Date.parse(kv.atualizado) < SEG_CACHE_MIN * 60e3) return kv;
+  }
+  const d = await comCache(ctx, "seg:" + periodo + (forcar ? ":" + Date.now() : ""), () => montarSeguidores(env, ctx, periodo));
+  ctx.waitUntil(env.YAMB_TRAFEGO.put(chave, JSON.stringify(d), { expirationTtl: 3600 }));
+  return d;
+}
+
+// Resposta para quem está logado: cliente só recebe as contas dele; o diagnóstico técnico não sai do Worker.
+function seguidoresPara(d, quem, id) {
+  let contasL = d.contas;
+  if (quem && quem.papel === "cliente") contasL = contasL.filter((c) => quem.contas.includes(c.id));
+  if (id) contasL = contasL.filter((c) => c.id === id);
+  const { diag, ...resto } = d;
+  return { ...resto, contas: contasL, ...(quem && quem.papel === "cliente" ? { faltam: [] } : {}) };
+}
+
+const valoresIG = (x) => (x && x.corpo && x.corpo.data && x.corpo.data[0] && x.corpo.data[0].values) || [];
+const totalIG = (x, nome) => { const m = ((x && x.corpo && x.corpo.data) || []).find((y) => y.name === nome); return m && m.total_value ? num(m.total_value.value) : null; };
+function quebraIG(x) {
+  const m = ((x && x.corpo && x.corpo.data) || [])[0];
+  const res = (m && m.total_value && m.total_value.breakdowns && m.total_value.breakdowns[0] && m.total_value.breakdowns[0].results) || [];
+  const o = {}; for (const y of res) o[(y.dimension_values || []).join("|")] = num(y.value);
+  return m ? { total: m.total_value ? num(m.total_value.value) : null, partes: o } : null;
+}
+function nomeAcaoSeg(t) {
+  if (t === "like") return "Curtidas e seguidores da Página";
+  if (/instagram|ig_/i.test(t)) return "Seguidores no Instagram";
+  return "Seguidores (" + t + ")";
+}
+function acoesSeguidor(ins, ant) {
+  const pega = (x) => { const a = {}; for (const y of ((x && x.corpo && x.corpo.data && x.corpo.data[0] && x.corpo.data[0].actions) || [])) a[y.action_type] = num(y.value); return a; };
+  const A = pega(ins), B = pega(ant);
+  const tipos = [...new Set([...Object.keys(A), ...Object.keys(B)])].filter((t) => t === "like" || /follow/i.test(t));
+  return { itens: tipos.map((t) => ({ tipo: t, nome: nomeAcaoSeg(t), valor: A[t] || 0, anterior: ins && ins.erro ? null : (B[t] || 0) })), erro: (ins && ins.erro) || null, _tipos: Object.keys(A) };
+}
+const diaISO = (unix) => new Date(unix * 1000 - 3 * 3600e3).toISOString().slice(0, 10);
+
+async function montarSeguidores(env, ctx, periodo) {
+  const r = intervalos(periodo);
+  const agora = Math.floor(Date.now() / 1000);
+  const diag = { erros: [] };
+  const anota = (onde, x) => { if (x && x.erro && diag.erros.length < 60) diag.erros.push(onde + ": " + x.erro); };
+  const [{ contas: lista }, ig, tok] = await Promise.all([
+    comCache(ctx, "contas", () => contas(env)),
+    comCache(ctx, "igperfis", () => perfisInstagram(env, ctx)).catch((e) => ({ perfis: [], erros: [{ erro: e.message }], semPerfil: [] })),
+    pegar(env, "debug_token", { input_token: env.META_TOKEN }).then((x) => (x.data || {})).catch((e) => ({ erro: e.message })),
+  ]);
+  const permissoes = tok.scopes || null;
+  const faltam = permissoes ? PERMS_SEGUIDORES.filter((p) => !permissoes.includes(p)) : [];
+  diag.permissoes = permissoes;
+  const ativas = lista.filter((c) => c.ativa);
+
+  // 1. por conta: Página e perfil que assinam os anúncios + ações de seguidor dos anúncios (período e anterior)
+  const CRIATIVO = "creative{actor_id,instagram_user_id,effective_object_story_id}";
+  const q = ativas.flatMap((c) => [
+    rel(`${c.id}/ads`, { fields: CRIATIVO, limit: "60" }),
+    rel(`${c.id}/insights`, { level: "account", time_range: faixa(r.atual), fields: "actions" }),
+    rel(`${c.id}/insights`, { level: "account", time_range: faixa(r.anterior), fields: "actions" }),
+  ]);
+  const resp = q.length ? await loteBruto(env, q) : [];
+  // se o Meta recusar algum campo do criativo, tenta só com a Página
+  const refazer = ativas.map((c, i) => (resp[i * 3].erro ? i : -1)).filter((i) => i >= 0);
+  if (refazer.length) {
+    const r2 = await loteBruto(env, refazer.map((i) => rel(`${ativas[i].id}/ads`, { fields: "creative{actor_id,effective_object_story_id}", limit: "60" })));
+    refazer.forEach((i, k) => { anota("anúncios " + ativas[i].nome, resp[i * 3]); resp[i * 3] = r2[k]; });
+  }
+  const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map((x) => x[0]);
+  const base = ativas.map((c, i) => {
+    const [ads, ins, ant] = resp.slice(i * 3, i * 3 + 3);
+    anota("anúncios " + c.nome, ads); anota("ações " + c.nome, ins);
+    const pags = {}, igs = {};
+    for (const a of (ads.corpo && ads.corpo.data) || []) {
+      const cr = a.creative || {};
+      const pid = cr.actor_id || (cr.effective_object_story_id ? String(cr.effective_object_story_id).split("_")[0] : null);
+      if (pid) pags[pid] = (pags[pid] || 0) + 1;
+      if (cr.instagram_user_id) igs[cr.instagram_user_id] = (igs[cr.instagram_user_id] || 0) + 1;
+    }
+    const anuncio = acoesSeguidor(ins, ant);
+    (diag.acoes = diag.acoes || {})[c.nome] = anuncio._tipos; delete anuncio._tipos;
+    return { c, paginas: top(pags).slice(0, 2), igsAnuncio: top(igs).slice(0, 2), anuncio };
+  });
+
+  // 2. Páginas (nome, seguidores, perfil do Instagram ligado e chave da Página para os números do período, que nunca sai do Worker)
+  const pids = [...new Set(base.flatMap((b) => b.paginas))];
+  const pr = pids.length ? await loteBruto(env, pids.map((p) => rel(p, { fields: "id,name,link,followers_count,fan_count,access_token,instagram_business_account{id}" }))) : [];
+  const pagina = {};
+  pids.forEach((p, i) => { const x = pr[i]; if (x.erro) { anota("página " + p, x); return; } if (x.corpo && x.corpo.name) pagina[p] = x.corpo; });
+  diag.chavePagina = Object.fromEntries(Object.values(pagina).map((x) => [x.name, !!x.access_token]));
+
+  // 3. perfis do Instagram de cada conta: ligados à conta; se nenhum, o dos anúncios ou o da Página
+  const igPorId = Object.fromEntries((ig.perfis || []).map((p) => [p.id, p]));
+  const contaIG = base.map((b) => {
+    const ligados = (ig.perfis || []).filter((p) => p.contas.some((x) => x.id === b.c.id)).map((p) => ({ id: p.id, origem: "conta" }));
+    if (ligados.length) return ligados;
+    const dosAnuncios = b.igsAnuncio.map((id) => ({ id, origem: "anuncio" }));
+    if (dosAnuncios.length) return dosAnuncios.slice(0, 1);
+    const daPagina = b.paginas.map((p) => pagina[p] && pagina[p].instagram_business_account && pagina[p].instagram_business_account.id).filter(Boolean);
+    return daPagina.slice(0, 1).map((id) => ({ id, origem: "pagina" }));
+  });
+  const faltaDet = [...new Set(contaIG.flat().map((x) => x.id))].filter((id) => !igPorId[id] || igPorId[id].seguidores == null);
+  if (faltaDet.length) {
+    const dr = await loteBruto(env, faltaDet.map((id) => rel(id, { fields: IG_PERFIL })));
+    faltaDet.forEach((id, i) => {
+      const x = dr[i]; if (x.erro) { anota("perfil " + id, x); igPorId[id] = { id, erro: x.erro }; return; }
+      const b = x.corpo; igPorId[id] = { id, usuario: b.username || null, nome: b.name || b.username || null, foto: b.profile_picture_url || null, seguidores: num(b.followers_count) };
+    });
+  }
+
+  // 4. números do período (e do anterior) de cada perfil e de cada Página
+  const jA = janelaIG(r.atual), jB = janelaIG(r.anterior);
+  for (const j of [jA, jB]) j.until = Math.min(j.until, agora);
+  const igIds = Object.keys(igPorId).filter((id) => contaIG.some((l) => l.some((x) => x.id === id)) && !igPorId[id].erro);
+  const tv = (j) => ({ period: "day", metric_type: "total_value", since: String(j.since), until: String(j.until) });
+  const limite30 = agora - 30 * 86400 + 3600;
+  const serieIni = Math.max(jA.since, limite30);
+  const consultasIG = igIds.flatMap((id) => [jA, jB].flatMap((j) => [
+    rel(`${id}/insights`, { ...tv(j), metric: "follows_and_unfollows", breakdown: "follow_type" }),
+    rel(`${id}/insights`, { ...tv(j), metric: "reach,profile_views" }),
+    rel(`${id}/insights`, { ...tv(j), metric: "profile_links_taps", breakdown: "contact_button_type" }),
+  ]).concat([rel(`${id}/insights`, { period: "day", metric: "follower_count", since: String(serieIni), until: String(Math.max(jA.until, serieIni + 86400)) })]));
+  const pgIds = Object.keys(pagina).filter((p) => pagina[p].access_token);
+  const consultasPG = pgIds.flatMap((p) => [jA, jB].map((j) => rel(`${p}/insights`, { metric: "page_daily_follows_unique,page_daily_unfollows_unique", period: "day", since: String(j.since), until: String(j.until), access_token: pagina[p].access_token })));
+  const [ri, rp] = await Promise.all([
+    consultasIG.length ? loteBruto(env, consultasIG) : [],
+    consultasPG.length ? loteBruto(env, consultasPG) : [],
+  ]);
+
+  // retrato diário (KV) para quando o Meta não informar os ganhos
+  const [histIni, histAntIni] = await Promise.all([lerSegDia(env, diaISO(jA.since - 86400)), lerSegDia(env, diaISO(jB.since - 86400))]);
+  const histFimAnt = histIni; // o fim do período anterior é o começo do atual
+  const porKV = (hIni, hFim, tipo, id, atual) => {
+    const a = hIni && hIni[tipo] && hIni[tipo][id], b = hFim ? hFim[tipo] && hFim[tipo][id] : atual;
+    return a != null && b != null ? { saldo: b - a, novos: null, deixaram: null, fonte: "retrato" } : null;
+  };
+
+  const igNum = {};
+  igIds.forEach((id, k) => {
+    const x = ri.slice(k * 7, k * 7 + 7);
+    const ler = (o) => {
+      const fu = quebraIG(x[o]), tot = x[o + 1], lk = quebraIG(x[o + 2]);
+      [x[o], x[o + 1], x[o + 2]].forEach((y) => anota("instagram " + id, y));
+      const novos = fu && fu.partes ? (fu.partes.FOLLOWER ?? null) : null, deixaram = fu && fu.partes ? (fu.partes.NON_FOLLOWER ?? null) : null;
+      return {
+        ganhos: novos != null || deixaram != null ? { novos: novos || 0, deixaram: deixaram || 0, saldo: (novos || 0) - (deixaram || 0), fonte: "meta" } : null,
+        alcance: totalIG(tot, "reach"), visitas: totalIG(tot, "profile_views"), cliquesLink: lk ? lk.total : null,
+      };
+    };
+    const atual = ler(0), anterior = ler(3);
+    const serie = x[6]; anota("série de seguidores " + id, serie);
+    const vals = valoresIG(serie);
+    if (!atual.ganhos && vals.length) atual.ganhos = { novos: vals.reduce((s, v) => s + num(v.value), 0), deixaram: null, saldo: null, fonte: "serie", parcial: jA.since < limite30 };
+    if (atual.ganhos && atual.ganhos.saldo == null) atual.ganhos.saldo = atual.ganhos.novos;
+    const seg = igPorId[id].seguidores;
+    if (!atual.ganhos) atual.ganhos = porKV(histIni, null, "ig", id, seg);
+    if (!anterior.ganhos) anterior.ganhos = porKV(histAntIni, histFimAnt, "ig", id, null);
+    let avisoGanhos = null;
+    if (atual.ganhos && atual.ganhos.fonte === "retrato") avisoGanhos = "Calculado pelo retrato diário do painel (seguidores de hoje menos os do dia antes do período).";
+    if (!atual.ganhos) avisoGanhos = faltam.includes("instagram_manage_insights") ? "Falta a permissão do Instagram no token do Meta. Até ela entrar, o painel calcula os ganhos pelo retrato diário, que começou em 14/12/2026." : seg != null && seg < 100 ? "O Meta só informa seguidores ganhos para perfis com 100 seguidores ou mais." :
+      "O Meta não informou os seguidores ganhos neste período (ele guarda esse número só nos últimos 30 dias).";
+    else if (atual.ganhos.parcial) avisoGanhos = "Conta só os últimos 30 dias: o Meta não guarda seguidores ganhos de antes disso.";
+    igNum[id] = { ...atual, anterior, avisoGanhos };
+  });
+
+  const pgNum = {};
+  pgIds.forEach((p, k) => {
+    const ler = (x) => {
+      anota("página " + pagina[p].name, x);
+      const d = (x && x.corpo && x.corpo.data) || [];
+      const soma = (nome) => { const m = d.find((y) => y.name === nome); return m ? (m.values || []).reduce((s, v) => s + num(v.value), 0) : null; };
+      const novos = soma("page_daily_follows_unique"), deixaram = soma("page_daily_unfollows_unique");
+      return novos != null || deixaram != null ? { novos: novos || 0, deixaram: deixaram || 0, saldo: (novos || 0) - (deixaram || 0), fonte: "meta" } : null;
+    };
+    pgNum[p] = { ganhos: ler(rp[k * 2]), anterior: ler(rp[k * 2 + 1]) };
+    (diag.paginas = diag.paginas || {})[pagina[p].name] = rp[k * 2].erro ? "erro" : ((rp[k * 2].corpo && rp[k * 2].corpo.data) || []).map((m) => m.name + "=" + (m.values || []).length);
+  });
+
+  const contasSaida = base.map((b, i) => {
+    const instagram = contaIG[i].map(({ id, origem }) => {
+      const p = igPorId[id] || { id }, n = igNum[id] || {};
+      return { id, usuario: p.usuario || null, nome: p.nome || null, foto: p.foto || null, seguidores: p.seguidores ?? null, origem, erro: p.erro || null,
+        ganhos: n.ganhos || null, alcance: n.alcance ?? null, visitas: n.visitas ?? null, cliquesLink: n.cliquesLink ?? null,
+        anterior: n.anterior ? { ganhos: n.anterior.ganhos || null, alcance: n.anterior.alcance ?? null, visitas: n.anterior.visitas ?? null, cliquesLink: n.anterior.cliquesLink ?? null } : null,
+        avisoGanhos: n.avisoGanhos || null };
+    });
+    const paginas = b.paginas.filter((p) => pagina[p]).map((p) => {
+      const x = pagina[p], n = pgNum[p] || {};
+      const ganhos = n.ganhos || porKV(histIni, null, "pg", p, num(x.followers_count ?? x.fan_count));
+      return { id: p, nome: x.name, link: x.link || null, seguidores: x.followers_count != null ? num(x.followers_count) : null, curtidas: x.fan_count != null ? num(x.fan_count) : null,
+        ganhos, anterior: n.anterior || porKV(histAntIni, histFimAnt, "pg", p, null),
+        avisoGanhos: ganhos ? (ganhos.fonte === "retrato" ? "Calculado pelo retrato diário do painel." : null) : faltam.includes("read_insights") ? "Falta a permissão read_insights no token do Meta. Até ela entrar, o painel calcula os ganhos pelo retrato diário, que começou em 14/12/2026." : (x.access_token ? "O Meta não informou os seguidores ganhos da Página neste período." : "Sem acesso aos números da Página (o token não tem função de administrador nela).") };
+    });
+    return { id: b.c.id, nome: b.c.nome, instagram, paginas, anuncio: b.anuncio };
+  });
+  return { atualizado: new Date().toISOString(), periodo, intervalo: r, faltam, contas: contasSaida, diag };
+}
+
+// Retrato diário dos seguidores (cron, uma vez por dia): base para os ganhos quando o Meta não informar.
+async function lerSegDia(env, dia) { return env.YAMB_TRAFEGO.get("segdia:" + dia, "json"); }
+async function retratoSeguidores(env, ctx) {
+  const dia = intervalos("today").atual.since;
+  if (await env.YAMB_TRAFEGO.get("segdia:" + dia)) return;
+  const d = await seguidoresGeral(env, ctx, "last_7d");
+  const o = { em: new Date().toISOString(), ig: {}, pg: {} };
+  for (const c of d.contas) {
+    for (const p of c.instagram) if (p.seguidores != null) o.ig[p.id] = p.seguidores;
+    for (const p of c.paginas) if (p.seguidores != null || p.curtidas != null) o.pg[p.id] = p.seguidores ?? p.curtidas;
+  }
+  await env.YAMB_TRAFEGO.put("segdia:" + dia, JSON.stringify(o), { expirationTtl: 400 * 86400 });
 }
 
 // ---------------------------------------------------------------- usuários e sessões

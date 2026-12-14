@@ -201,6 +201,7 @@ td .sub-l{display:block;color:var(--muted);font-size:12px;margin-top:3px;font-we
 
 /* ---------- clientes ---------- */
 .clientes{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:14px}
+.seg-grade{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))} .seg-grade .cli:hover{transform:none} .seg-grade dd .delta{display:inline-block;margin-top:4px} .seg-up{color:var(--ok)} .seg-down{color:var(--bad)}
 .cli{position:relative;display:block;padding:20px 22px 18px;color:var(--text);text-decoration:none;transition:border-color .25s,transform .25s var(--ease),box-shadow .25s}
 .cli:hover{border-color:var(--edge-gold);transform:translateY(-2px);box-shadow:0 22px 50px -24px rgba(224,154,36,.35),var(--brilho);color:var(--text)}
 .cli .cab{display:flex;gap:14px;align-items:center}
@@ -949,7 +950,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     g.contas.forEach(function (c) {
       if (c.erro && !(c.avisos || []).length) a.push({ nivel: 'alto', texto: c.erro, conta: c, item: null });
       (c.avisos || []).forEach(function (x) { a.push({ nivel: x.nivel, texto: x.texto, conta: c, item: null }); });
-      c.campanhas.forEach(function (k) { k.alertas.forEach(function (x) { a.push({ nivel: x.nivel, texto: x.texto, conta: c, item: k.nome }); }); });
+      c.campanhas.forEach(function (k) { k.alertas.forEach(function (x) { if (!x.agrupado) a.push({ nivel: x.nivel, texto: x.texto, conta: c, item: k.nome }); }); });
     });
     (g.contasInativas || []).forEach(function (c) { (c.avisos || []).forEach(function (x) { a.push({ nivel: x.nivel, texto: x.texto, conta: c, item: null }); }); });
     var peso = { alto: 0, medio: 1, baixo: 2 };
@@ -1032,7 +1033,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
   // contas sem dados no painel (sem acesso, desativadas, fechadas) abrem direto no Gerenciador de Anúncios
   function linkConta(c) { return c.semAcesso || !c.campanhas ? '<a href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">' + esc(c.nome) + '</a>' : '<a href="' + link({ aba: 'cliente', cliente: c.id, sub: 'campanhas' }) + '">' + esc(c.nome) + '</a>'; }
   function nAlertas(c) {
-    var l = (c.avisos || []).concat((c.campanhas || []).reduce(function (s, k) { return s.concat(k.alertas || []); }, []));
+    var l = (c.avisos || []).concat((c.campanhas || []).reduce(function (s, k) { return s.concat((k.alertas || []).filter(function (x) { return !x.agrupado; })); }, []));
     if (c.erro && !(c.avisos || []).length) l.push({ nivel: 'alto' });
     var pior = l.some(function (x) { return x.nivel === 'alto'; }) ? 'alto' : l.some(function (x) { return x.nivel === 'medio'; }) ? 'medio' : 'baixo';
     return { n: l.length, nivel: pior };
@@ -1299,13 +1300,13 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     var mx7 = Math.max.apply(null, ranking.map(function (c) { return (c.seteDias && c.seteDias.gasto) || 0; }).concat([1]));
     var nomePer = { today: 'hoje', yesterday: 'ontem', last_7d: '7 dias', last_30d: '30 dias', this_month: 'este mês', last_month: 'mês passado' }[estado.periodo] || 'período';
     var comInvest = ['today', 'last_7d'].indexOf(estado.periodo) < 0;
-    h += '<section class="cartao vidro"><h2>' + (ehCliente() ? 'Contas' : 'Clientes') + '<small>' + g.contas.length + '</small></h2><p class="dica-clique">Clique em um cliente para abrir o painel dele. Hoje e 7 dias valem sempre, qualquer que seja o período escolhido.</p><div class="tabela dash-tab"><table><caption class="sr">Clientes: campanhas no ar, gasto, orçamento, resultados e alertas</caption><thead><tr><th scope="col">Cliente</th>' + (ehCliente() ? '' : '<th scope="col">Saúde</th>') + '<th scope="col">Campanhas no ar</th><th scope="col">Gasto hoje</th><th scope="col">Gasto 7 dias</th><th scope="col" title="Soma do orçamento diário das campanhas no ar (ou dos conjuntos, quando o orçamento fica neles)">Orçamento por dia</th>' + (comInvest ? '<th scope="col">Investimento (' + nomePer + ')</th>' : '') + '<th scope="col">Resultados (' + nomePer + ')</th><th scope="col">Próxima a terminar</th>' + (ehCliente() ? '' : '<th scope="col">Alertas</th>') + '</tr></thead><tbody>';
+    h += '<section class="cartao vidro"><h2>' + (ehCliente() ? 'Contas' : 'Clientes') + '<small>' + g.contas.length + '</small></h2><p class="dica-clique">Clique em um cliente para abrir o painel dele. Hoje e 7 dias valem sempre, qualquer que seja o período escolhido.</p><div class="tabela dash-tab"><table><caption class="sr">Clientes: campanhas no ar, gasto, orçamento, resultados e alertas</caption><thead><tr><th scope="col">Cliente</th>' + (ehCliente() ? '' : '<th scope="col">Saúde</th>') + '<th scope="col">Campanhas no ar</th><th scope="col">Gasto hoje</th><th scope="col">Gasto 7 dias</th><th scope="col" title="Soma do orçamento diário das campanhas no ar (ou dos conjuntos, quando o orçamento fica neles)">Orçamento por dia</th>' + (comInvest ? '<th scope="col">Investimento (' + nomePer + ')</th>' : '') + '<th scope="col">Resultados (' + nomePer + ')</th><th scope="col">Próxima a terminar</th><th scope="col" title="Saldo de seguidores do Instagram no período (quem passou a seguir menos quem deixou)">Seguidores (' + nomePer + ')</th>' + (ehCliente() ? '' : '<th scope="col">Alertas</th>') + '</tr></thead><tbody>';
     ranking.forEach(function (c) {
       var al = nAlertas(c), m2 = c.moeda;
       var selo = '<td>' + (al.n ? '<span class="tag ' + al.nivel + '" title="' + esc(NIVEL[al.nivel]) + '">' + al.n + '</span>' : '—') + '</td>';
       if (c.semAcesso) {
         h += '<tr><td><a class="camp-ab" href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">' + esc(c.nome) + '</a><span class="sub-l">' + esc(c.empresa || '') + '</span></td>' + (ehCliente() ? '' : '<td><span class="tag alto">Sem acesso</span></td>') +
-          '<td colspan="' + (comInvest ? 6 : 5) + '"><span class="meta">Sem acesso pela API — <a href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">abrir no Gerenciador</a>.</span><span class="sub-l" title="' + esc(c.erro || '') + '">' + esc(String(c.erro || '').replace(/^Meta: /, '').slice(0, 120)) + '</span></td>' + (ehCliente() ? '' : selo) + '</tr>';
+          '<td colspan="' + (comInvest ? 7 : 6) + '"><span class="meta">Sem acesso pela API — <a href="' + esc(c.gerenciador) + '" target="_blank" rel="noopener">abrir no Gerenciador</a>.</span><span class="sub-l" title="' + esc(c.erro || '') + '">' + esc(String(c.erro || '').replace(/^Meta: /, '').slice(0, 120)) + '</span></td>' + (ehCliente() ? '' : selo) + '</tr>';
         return;
       }
       var pri = principal(tiposDe(c.campanhas)), pf = c.proximoFim;
@@ -1314,7 +1315,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
         '<td>' + N(c.ativas || 0) + '</td><td>' + (c.hoje ? R(c.hoje.gasto, m2) : '—') + '</td><td>' + (c.seteDias ? celBarra(c.seteDias.gasto, mx7) + R(c.seteDias.gasto, m2) : '—') + '</td><td>' + (c.orcamentoDia ? R(c.orcamentoDia, m2) : '—') + '</td>' +
         (comInvest ? '<td>' + celBarra(c.totais.gasto, mx) + R(c.totais.gasto, m2) + '</td>' : '') +
         '<td>' + (pri && pri.nome !== SEM_RES && pri.resultados ? N(pri.resultados) + ' <span class="meta">' + esc(pri.nome.toLowerCase()) + '</span><span class="sub-l">' + R(pri.custoPorResultado, m2) + ' por ' + esc(SING[pri.nome] || 'resultado') + '</span>' : '—') + '</td>' +
-        '<td>' + (pf ? '<span class="tag' + (pf.dias <= 3 ? ' medio' : '') + '">Termina ' + dias + '</span><span class="sub-l">' + esc(pf.campanha) + '</span>' : '<span class="meta">Sem data</span>') + '</td>' + (ehCliente() ? '' : selo) + '</tr>';
+        '<td>' + (pf ? '<span class="tag' + (pf.dias <= 3 ? ' medio' : '') + '">Termina ' + dias + '</span><span class="sub-l">' + esc(pf.campanha) + '</span>' : '<span class="meta">Sem data</span>') + '</td><td data-seg="' + esc(c.id) + '">' + celSeg(segs[estado.periodo], c.id) + '</td>' + (ehCliente() ? '' : selo) + '</tr>';
     });
     h += '</tbody></table></div></section>';
     var fora = g.contasInativas || [];
@@ -1324,6 +1325,66 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     h += '</div></div>';
     $('conteudo').innerHTML = h;
     fecharCampanha(true);
+    if (!segs[estado.periodo]) carregarSeg().then(function (s) { document.querySelectorAll('[data-seg]').forEach(function (td) { td.innerHTML = celSeg(s, td.getAttribute('data-seg')); }); }, function () { document.querySelectorAll('[data-seg]').forEach(function (td) { td.innerHTML = '—'; }); });
+  }
+
+  // ---- Perfil e seguidores (Instagram, Página do Facebook e ganhos com anúncio), rota /seguidores
+  var segs = {}, segPedido = {};
+  function carregarSeg() {
+    var k = estado.periodo;
+    if (segs[k]) return Promise.resolve(segs[k]);
+    if (!segPedido[k]) segPedido[k] = pedir('/seguidores?periodo=' + k).then(function (d) { segs[k] = d; delete segPedido[k]; return d; }, function (e) { delete segPedido[k]; throw e; });
+    return segPedido[k];
+  }
+  function saldo(v) { return v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + N(Math.abs(v)); }
+  function celSeg(s, id) {
+    if (!s) return '<span class="meta">…</span>';
+    var c = (s.contas || []).filter(function (x) { return x.id === id; })[0];
+    if (!c || !c.instagram.length) return '<span class="meta">' + (ehCliente() ? '—' : 'sem perfil') + '</span>';
+    var p = c.instagram[0], g = p.ganhos;
+    return (g && g.saldo != null ? '<b class="num' + (g.saldo > 0 ? ' seg-up' : g.saldo < 0 ? ' seg-down' : '') + '">' + saldo(g.saldo) + '</b>' : '<span class="meta" title="' + esc(p.avisoGanhos || '') + '">—</span>') +
+      '<span class="sub-l">' + (p.usuario ? '@' + esc(p.usuario) + ' · ' : '') + N(p.seguidores) + '</span>';
+  }
+  function difSeg(g, ga) {
+    if (!g || g.saldo == null) return '';
+    if (!ga || ga.saldo == null) return '<span class="delta neutro">sem comparação</span>';
+    var d = g.saldo - ga.saldo;
+    return '<span class="delta ' + (d > 0 ? 'bom' : d < 0 ? 'ruim' : 'neutro') + '" title="Comparado com o período anterior">' + (d > 0 ? '▲ ' : d < 0 ? '▼ ' : '• ') + saldo(ga.saldo) + ' no anterior</span>';
+  }
+  function linhaSeg(rot, v, ant, dica) { return '<div><dt' + (dica ? ' title="' + esc(dica) + '"' : '') + '>' + rot + '</dt><dd>' + (v == null ? '—' : N(v)) + (v != null && ant != null ? ' ' + delta(v, ant) : '') + '</dd></div>'; }
+  function blocoSeg(s, id) {
+    var nomePer = { today: 'hoje', yesterday: 'ontem', last_7d: 'últimos 7 dias', last_30d: 'últimos 30 dias', this_month: 'este mês', last_month: 'mês passado' }[estado.periodo] || 'período';
+    var h = '<h2>Perfil e seguidores<small>' + nomePer + '</small></h2>';
+    if (!s) return h + '<p class="vazio">Carregando os números do perfil…</p>';
+    var c = (s.contas || []).filter(function (x) { return x.id === id; })[0];
+    if (!c) return h + '<p class="vazio">Sem dados de perfil para esta conta.</p>';
+    if (!ehCliente() && s.faltam && s.faltam.length) h += '<div class="aviso-chave">O token do Meta ainda não tem: <b>' + s.faltam.map(esc).join('</b>, <b>') + '</b>. Sem isso, os seguidores ganhos, o alcance, as visitas e os cliques do perfil ficam de fora (os ganhos passam a sair do retrato diário do painel). Peça ao YA - Tráfego o passo a passo para gerar o token de novo.</div>';
+    h += '<div class="clientes seg-grade">';
+    c.instagram.forEach(function (p) {
+      var a = p.anterior || {}, g = p.ganhos;
+      h += '<div class="cli vidro"><div class="cab">' + avatar(p) + '<div><h3>Instagram</h3><span class="emp">' + (p.usuario ? '<a href="https://www.instagram.com/' + encodeURIComponent(p.usuario) + '/" target="_blank" rel="noopener">@' + esc(p.usuario) + '</a>' : esc(p.nome || 'Perfil')) + (p.origem !== 'conta' && !ehCliente() ? ' · usado nos anúncios' : '') + '</span></div></div>';
+      if (p.erro && p.seguidores == null) h += '<p class="erro" style="margin:10px 0 0">' + esc(p.erro) + '</p>';
+      h += '<dl><div><dt>Seguidores</dt><dd>' + N(p.seguidores) + '</dd></div>' +
+        '<div><dt title="Quem passou a seguir menos quem deixou de seguir, no período">Seguidores ganhos</dt><dd>' + (g && g.saldo != null ? '<b class="num">' + saldo(g.saldo) + '</b> ' + difSeg(g, a.ganhos) + (g.novos != null && g.deixaram != null ? '<span class="sub-l">' + N(g.novos) + ' novos · ' + N(g.deixaram) + ' deixaram de seguir</span>' : '') : '—') + '</dd></div>' +
+        linhaSeg('Pessoas alcançadas', p.alcance, a.alcance, 'Pessoas diferentes que viram algo do perfil (posts, stories, reels), com ou sem anúncio') +
+        linhaSeg('Visitas ao perfil', p.visitas, a.visitas) +
+        linhaSeg('Cliques no link e botões', p.cliquesLink, a.cliquesLink, 'Toques no link da bio e nos botões de contato do perfil') + '</dl>' +
+        (p.avisoGanhos ? '<p class="meta" style="margin:8px 0 0">' + esc(p.avisoGanhos) + '</p>' : '') + '</div>';
+    });
+    if (!c.instagram.length) h += '<div class="cli vidro"><div class="cab"><span class="mono" aria-hidden="true">IG</span><div><h3>Instagram</h3></div></div><p class="meta">' + (ehCliente() ? 'Nenhum perfil do Instagram ligado a esta conta.' : 'Perfil não ligado à conta de anúncio. No Meta, conecte o Instagram do cliente à conta de anúncio para ver os números aqui.') + '</p></div>';
+    c.paginas.forEach(function (p) {
+      var g = p.ganhos, a = p.anterior;
+      h += '<div class="cli vidro"><div class="cab"><span class="mono" aria-hidden="true">f</span><div><h3>Página do Facebook</h3><span class="emp">' + (p.link ? '<a href="' + esc(p.link) + '" target="_blank" rel="noopener">' + esc(p.nome) + '</a>' : esc(p.nome)) + '</span></div></div>' +
+        '<dl><div><dt>Seguidores</dt><dd>' + N(p.seguidores) + '</dd></div>' + (p.curtidas != null && p.curtidas !== p.seguidores ? '<div><dt>Curtidas</dt><dd>' + N(p.curtidas) + '</dd></div>' : '') +
+        '<div><dt>Seguidores ganhos</dt><dd>' + (g && g.saldo != null ? '<b class="num">' + saldo(g.saldo) + '</b> ' + difSeg(g, a) : '—') + '</dd></div></dl>' +
+        (p.avisoGanhos ? '<p class="meta" style="margin:8px 0 0">' + esc(p.avisoGanhos) + '</p>' : '') + '</div>';
+    });
+    if (!c.paginas.length && !ehCliente()) h += '<div class="cli vidro"><div class="cab"><span class="mono" aria-hidden="true">f</span><div><h3>Página do Facebook</h3></div></div><p class="meta">Nenhuma Página assina os anúncios desta conta.</p></div>';
+    var it = (c.anuncio && c.anuncio.itens) || [];
+    h += '<div class="cli vidro"><div class="cab"><span class="mono" aria-hidden="true">+</span><div><h3>Ganhos com anúncio</h3><span class="emp">o que o Meta atribui às campanhas</span></div></div>' +
+      (it.length ? '<dl>' + it.map(function (x) { return '<div><dt>' + esc(x.nome) + '</dt><dd>' + N(x.valor) + (x.anterior != null ? ' <span class="meta">(' + N(x.anterior) + ' no anterior)</span>' : '') + '</dd></div>'; }).join('') + '</dl>' :
+        '<p class="meta">Nenhuma curtida ou seguidor atribuído aos anúncios no período. Campanhas de mensagens, leads ou tráfego raramente geram seguidor direto; o efeito aparece nos seguidores ganhos do perfil.</p>') + '</div>';
+    return h + '</div><p class="meta" style="margin:10px 0 0">Seguidores ganhos = quem passou a seguir menos quem deixou de seguir. O Meta só guarda esse número dos últimos 30 dias e só para perfis com 100 seguidores ou mais.</p>';
   }
   function exportarCSVGeral() {
     if (!geral) return;
@@ -1362,6 +1423,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
         kpiD(IC.cursor, 'Cliques', N(t.cliques), delta(t.cliques, ant.cliques), serie(d, 'cliques')) +
         kpiD(IC.alvo, 'Alcance', N(t.alcance), delta(t.alcance, ant.alcance), serie(d, 'alcance'), 'Pessoas diferentes que viram os anúncios.') +
         kpiD(IC.olho, 'Impressões', N(t.impressoes), delta(t.impressoes, ant.impressoes), serie(d, 'impressoes'), 'Quantas vezes os anúncios apareceram na tela.') + '</div>';
+      h += '<section class="cartao vidro" id="seg-bloco">' + blocoSeg(segs[estado.periodo], c.id) + '</section>';
       h += funisPorTipo(d.campanhas, m, 'Funis por tipo de resultado');
       h += '<div class="dg1"><div class="meds">' + medidorTipo(pri, m) + medidor('Custo por clique', R(t.cpc || null, m), t.cpc, ant.cpc, true, 'Menor é melhor') + '</div>' +
         '<section class="cartao vidro dgraf">' + graficoDia(d, m, pri) + '</section>' +
@@ -1377,6 +1439,7 @@ html.embed .cartao-entrar::before{content:"Para ver as campanhas, entre uma vez 
     else if (sub === 'diario') h += diarioCliente(d, m);
     h += '</div></div>';
     $('conteudo').innerHTML = h;
+    if (sub === 'resumo' && !segs[estado.periodo]) carregarSeg().then(function (s) { var b = document.getElementById('seg-bloco'); if (b && clienteAtual && clienteAtual.conta.id === c.id) b.innerHTML = blocoSeg(s, c.id); }, function (e) { var b = document.getElementById('seg-bloco'); if (b) b.innerHTML = '<h2>Perfil e seguidores</h2><p class="erro">' + esc(e.message) + '</p>'; });
     if (estado.camp) abrirCampanha(estado.camp, true); else fecharCampanha(true);
   }
 
