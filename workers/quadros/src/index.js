@@ -2,6 +2,7 @@
    Textos no D1 (env.DB), arquivos no KV (env.ARQ, chave "a:<id>"). A tela fica em public/ (assets do próprio Worker).
    Login: mesmo usuário e senha do interno, conferidos AQUI (SHA-256 de "login|senha"); sessão em cookie HttpOnly assinado. */
 import { EQUIPE, GESTAO } from './equipe.js';
+import { assinaturaOk, processaAviso } from './webhook.mjs';
 
 const DIA = 864e5, SESSAO_DIAS = 30, MAX_ARQ = 10 * 1024 * 1024;
 const ORIGENS = ['https://yamb.com.br', 'https://www.yamb.com.br', 'https://app.yamb.com.br', 'https://quadros.yamb.com.br'];
@@ -94,13 +95,15 @@ async function importaTrello(env, b) {
   if (!ql) ql = cliente ? await um(env, 'SELECT id FROM quadros WHERE cliente=? AND arquivado=0 AND trello_id IS NULL', cliente) : await um(env, "SELECT id FROM quadros WHERE tipo='equipe' AND nome=? AND arquivado=0 AND trello_id IS NULL", nome);
   if (!ql) { ql = { id: await criaQuadro(env, 'Trello', nome, tipo, cliente) }; novo = true; }
   const qid = ql.id, st = [env.DB.prepare('UPDATE quadros SET trello_id=? WHERE id=?').bind(q.trello_id, qid)];
+  // quadro criado pela cópia e arquivado por estar vazio volta quando chega card nele
+  if ((b.cards || []).length) st.push(env.DB.prepare("UPDATE quadros SET arquivado=0 WHERE id=? AND criado_por='Trello'").bind(qid));
   // colunas e etiquetas: nome e ordem seguem o Trello; "finaliza" só na criação (depois quem manda é a equipe)
   for (const k of b.colunas || []) if (tid(k.id)) st.push(env.DB.prepare('INSERT INTO colunas (id, quadro_id, nome, ordem, finaliza) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, ordem=excluded.ordem')
     .bind(k.id, qid, txt(k.nome, 40) || 'Lista', +k.ordem || 0, k.finaliza ? 1 : 0));
   for (const e of b.etiquetas || []) if (tid(e.id)) st.push(env.DB.prepare('INSERT INTO etiquetas (id, quadro_id, nome, cor) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, cor=excluded.cor')
     .bind(e.id, qid, txt(e.nome, 30) || 'Etiqueta', /^#[0-9a-f]{6}$/i.test(e.cor) ? e.cor : '#F5C86F'));
   // colunas padrão vazias ("A fazer", "Em desenvolvimento", "Pronto") saem quando o quadro ganha as listas do Trello
-  if (b.limparPadrao && (b.colunas || []).length) st.push(env.DB.prepare("DELETE FROM colunas WHERE quadro_id=? AND id NOT LIKE 't%' AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.coluna_id=colunas.id)").bind(qid));
+  if (b.limparPadrao && novo && (b.colunas || []).length) st.push(env.DB.prepare("DELETE FROM colunas WHERE quadro_id=? AND id NOT LIKE 't%' AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.coluna_id=colunas.id)").bind(qid));
   for (const c of b.cards || []) {
     if (!tid(c.id) || !tid(c.coluna_id)) continue;
     const em = +c.atualizado_em || t, prazo = /^\d{4}-\d{2}-\d{2}$/.test(c.prazo || '') ? c.prazo : null;
@@ -143,6 +146,16 @@ async function api(req, env, ctx, url) {
     if (!env.BACKUP_TOKEN || req.headers.get('authorization') !== 'Bearer ' + env.BACKUP_TOKEN) return erro(req, 'sem acesso', 403);
     const o = await env.ARQ.getWithMetadata('a:' + p[1], { type: 'arrayBuffer' });
     return o.value ? new Response(o.value, { headers: { 'content-type': (o.metadata && o.metadata.tipo) || 'application/octet-stream' } }) : erro(req, 'não achei', 404);
+  }
+  if (p[0] === 'trello-webhook') { // avisos do Trello em tempo real (o Trello confere a rota com HEAD ao ligar o aviso)
+    if (m === 'HEAD' || m === 'GET') return new Response(null, { status: 200 });
+    if (m !== 'POST') return erro(req, 'método', 405);
+    const corpo = await req.text();
+    if (!(await assinaturaOk(env, corpo, req.headers.get('x-trello-webhook')))) return erro(req, 'assinatura inválida', 401);
+    const acao = (JSON.parse(corpo) || {}).action || {};
+    const db = { um: (sql, ...v) => um(env, sql, ...v), roda: (sql, ...v) => roda(env, sql, ...v) };
+    ctx.waitUntil(processaAviso(env, acao, db, (b) => importaTrello(env, b)).then((r) => console.log('trello', acao.type, r), (e) => console.log('trello erro', acao.type, e && e.message)));
+    return json(req, { ok: true });
   }
   if (p[0] === 'importar-trello' && m === 'POST') { // cópia do Trello (trello/copia.mjs): só com o token de importação
     if (!env.IMPORT_TOKEN || req.headers.get('authorization') !== 'Bearer ' + env.IMPORT_TOKEN) return erro(req, 'sem acesso', 403);
